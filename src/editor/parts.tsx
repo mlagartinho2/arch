@@ -58,7 +58,13 @@ export function Popover({ anchor, onClose, children, wide }: { anchor: HTMLEleme
     setPos({ left, top });
   }, [anchor]);
   useEffect(() => {
-    const down = (e: globalThis.MouseEvent) => { if (!box.current?.contains(e.target as Node) && !anchor.contains(e.target as Node)) onClose(); };
+    const down = (e: globalThis.MouseEvent) => {
+      const t = e.target as Node;
+      // A click on an editor suggestion inside the popover removes the suggestion list before this
+      // listener runs: a target no longer in the page is not an outside click.
+      if (!t.isConnected) return;
+      if (!box.current?.contains(t) && !anchor.contains(t)) onClose();
+    };
     const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); onClose(); } };
     document.addEventListener('mousedown', down);
     document.addEventListener('keydown', key, true);

@@ -112,11 +112,17 @@ test.describe('item full screen', () => {
   test('nudging mentions the owner and pushes the follow-up', async ({ page, demo }) => {
     await page.goto('/#/item/7');
     await page.getByRole('button', { name: 'Nudge…' }).click();
+    await expect(page.locator('#nudge-editor .cm-content')).toBeFocused(); // the same editor as comments
+    await page.keyboard.press('ControlOrMeta+End');
+    await page.keyboard.type(' See #');
+    await pick(page, 'Architecture Board');
     await page.getByRole('button', { name: 'Nudge', exact: true }).click();
 
     await expect(toast(page).first()).toHaveText('Nudged @jonas.weber');
     expect((await demo.issue(7)).due_date).toBe('2026-11-29');
-    expect((await demo.notes(7)).find((n) => !n.system)?.body).toContain('@jonas.weber');
+    const body = (await demo.notes(7)).find((n) => !n.system)?.body;
+    expect(body).toContain('@jonas.weber');
+    expect(body).toContain('See #1');
   });
 
   test('deep links: an item opens on reload, an unknown number explains itself', async ({ page }) => {

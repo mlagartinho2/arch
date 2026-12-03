@@ -144,25 +144,19 @@ function ItemPage({ item, focus, prev, next, backLabel, onClose, today }: { item
       </header>
       {nudge && (
         <Popover anchor={nudge} onClose={() => setNudge(null)} wide>
-          <div className="side-form" style={{ padding: 8, display: 'flex', flexDirection: 'column', gap: 8, width: 340 }}>
-            <b style={{ fontSize: 13 }}>Nudge @{item.assignee!.username}</b>
-            <textarea rows={3} value={nudgeMsg} onChange={(e) => setNudgeMsg(e.target.value)} />
-            <span className="muted small">Posts a GitLab comment mentioning them and moves the follow-up to +3 days.</span>
-            <button
-              type="button"
-              className="primary sm"
-              onClick={async () => {
-                setNudge(null);
-                await act(`Nudged @${item.assignee!.username}`, () => svc.nudge(item, nudgeMsg));
-                refreshNotes();
-              }}
-            >
-              Nudge
-            </button>
-          </div>
+          <NudgeBox
+            username={item.assignee!.username}
+            value={nudgeMsg}
+            onChange={setNudgeMsg}
+            onSend={async () => {
+              if (!nudgeMsg.trim()) return;
+              setNudge(null);
+              await act(`Nudged @${item.assignee!.username}`, () => svc.nudge(item, nudgeMsg));
+              refreshNotes();
+            }}
+          />
         </Popover>
       )}
-
       <div className="it-body">
         <main className="it-main">
           <div>
@@ -621,6 +615,42 @@ function Composer({ item, autoFocus, onPosted }: { item: Item; autoFocus: boolea
           </button>
         </span>
       </div>
+    </div>
+  );
+}
+
+/* ---------- nudge: a comment, so the same compact editor as the comment box ---------- */
+
+function NudgeBox({ username, value, onChange, onSend }: { username: string; value: string; onChange: (v: string) => void; onSend: () => void }) {
+  const editor = useRef<EditorHandle>(null);
+  const unknown = useUnknownUsers(mentionsIn(value));
+  const { completions, knowledge } = useEditorData('comment', { unknown });
+  const latest = useRef(onSend);
+  latest.current = onSend;
+  return (
+    <div className="nudge-box" id="nudge-box">
+      <b style={{ fontSize: 13 }}>Nudge @{username}</b>
+      <div className="ed-card composer">
+        <FormatTools editor={editor} compact />
+        <MarkdownEditor
+          ref={editor}
+          id="nudge-editor"
+          initial={value}
+          onChange={onChange}
+          completions={completions}
+          knowledge={knowledge}
+          placeholder="Message. @ mentions notify people in GitLab."
+          label="Nudge message in Markdown"
+          lineNumbers={false}
+          compact
+          autoFocus
+          hooks={{ submit: () => latest.current(), save: () => latest.current() }}
+        />
+      </div>
+      <span className="muted small">Posts a GitLab comment mentioning @{username} and moves the follow-up to +3 days. {MOD}+Enter sends.</span>
+      <button type="button" className="primary sm" id="nudge-send" disabled={!value.trim()} onClick={() => latest.current()}>
+        Nudge
+      </button>
     </div>
   );
 }

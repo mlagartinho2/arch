@@ -1,7 +1,7 @@
 # Arch: Product & Technical Specification
 
 > Audience: engineers and AI coding agents extending this codebase.
-> Status: v0.4.1 (2026-11-27: browser tests with Playwright; v0.4: full-screen editors built on GitLab Everything's Markdown editor, read-only quick look; see §15 Changelog). This document describes **what exists today**. §12 lists known gaps and §13 a prioritized enhancement backlog.
+> Status: v0.4.2 (2026-12-03: Quick add and the nudge message use the editor; v0.4.1: browser tests with Playwright; v0.4: full-screen editors built on GitLab Everything's Markdown editor, read-only quick look; see §15 Changelog). This document describes **what exists today**. §12 lists known gaps and §13 a prioritized enhancement backlog.
 > Keep this file current: any change to behaviour, data contracts or architecture must update the matching section in the same change.
 
 ---
@@ -112,6 +112,7 @@ TypeScript is `strict` with `noUnusedLocals` and `noUnusedParameters`. There is 
 | `src/editor/meetingPreview.ts` | Preview of meeting notes with Arch lines as cards |
 | `src/editor/diff.ts`, `tables.ts` | Line diff (with collapsed unchanged runs) and Markdown table model, from GitLab Everything |
 | `src/editor/MarkdownEditor.tsx` | React wrapper around one CodeMirror view |
+| `src/editor/LineEditor.tsx` | One-line editor for Quick add: Arch suggestions and highlighting, Enter submits |
 | `src/editor/parts.tsx` | Shared editor UI: preferences, toolbar and menus, side-panel tabs, diff view, `MarkdownView` (sanitised), scroll sync, save shortcut, banner |
 | `src/editor/drafts.ts` | Per-document drafts in localStorage |
 | `src/components/SettingsView.tsx` | Settings form, connection test, demo switch |
@@ -474,7 +475,7 @@ Besides creating items, notes (and Quick add) can update existing ones by issue 
 - **Routing:** location hash `#/<view>`, where `View = focus | mine | waiting | decisions | standards | meetings | capture | settings`, plus `#/item/<iid>` for an item full screen (deep-linkable; the view underneath stays what it was, so browser Back returns to the list). Settings render in the setup layout, not the shell.
 - **Nav:** a "+ Meeting notes" button and the views, including **Prepare meeting** (always opens an empty Prepare screen). Badges show: Focus = overdue + due today (accent colour); Mine; Waiting; Standards = open adoption issues. **Standards** in the nav always opens the catalog (it resets any preset).
 - **Top bar:** view title, **Quick add**, refresh button and busy spinner. The missing-labels banner appears under it.
-- **Quick add:** the same syntax as one line. An update line (`parseUpdate`, §6.4) is tried first. It is applied with no meeting reference after validation, and a toast shows its summary. Otherwise `parseLine` runs; if the text doesn't parse, it is retried as `TODO: <text>`, so any text becomes an action for me. A preview pops up under the input. Enter applies or creates and opens the item; Esc clears.
+- **Quick add:** the same syntax as one line. An update line (`parseUpdate`, §6.4) is tried first. It is applied with no meeting reference after validation, and a toast shows its summary. Otherwise `parseLine` runs; if the text doesn't parse, it is retried as `TODO: <text>`, so any text becomes an action for me. A preview pops up under the input, and flags an `@user` GitLab doesn't know. Enter applies or creates and opens the item (or accepts the open suggestion); Esc closes the suggestions, then clears. The field is the one-line editor (`editor/LineEditor.tsx`, §8.9): the meeting-notes suggestions (`/` lines, `@` people, `#` items, `due:` dates) and highlighting in a single line; pasted line breaks become spaces.
 - **Keyboard:** `/` focuses Quick add; `n` opens Capture; `p` opens an empty Prepare screen. With a quick look open: `↑`/`↓` move through the list it was opened from, `Enter` opens the item full screen, `E` opens it editing the description, `C` opens it in the comment box, `Esc` closes. On a row, `Space` opens the quick look and `Enter` (or a double-click) the full screen. Shortcuts are ignored while typing (inputs, text areas and CodeMirror) and while a full-screen editor is open; the keys that open an editor are `preventDefault`ed so they are not typed into it.
 - **`ctx.openItem(item, list?)`** opens the quick look; `list` (IIDs) sets the ↑/↓ and ←/→ order. **`ctx.openFull(iid, focus?)`** opens `#/item/<iid>`, `focus` = `'desc' | 'comment'`.
 - **`ctx.prepare(preset?)`** opens Prepare pre-filled with `{ title?, attendees?, crews? }`. The screen is re-mounted (keyed) on every call, so it never keeps stale state from an earlier preparation.
@@ -516,7 +517,7 @@ Opens on the right (overlay below 1100 px) when a row is clicked. It **only read
 
 `#/item/<iid>`; an item that isn't loaded is fetched (`Service.fetch`), and a non-Arch issue shows a message.
 
-- **Top bar:** ← back (to the view underneath; `Esc`), kind tag, `project#iid`, open/closed pill, ←/→ previous/next in the list it was opened from (also the arrow keys), Open in GitLab, **Nudge…** (open actions assigned to someone else: a popover with the message; posts the comment and pushes the follow-up 3 days), **Mark done / Mark adopted / Close** or Reopen.
+- **Top bar:** ← back (to the view underneath; `Esc`), kind tag, `project#iid`, open/closed pill, ←/→ previous/next in the list it was opened from (also the arrow keys), Open in GitLab, **Nudge…** (open actions assigned to someone else: a popover with the message in the compact editor, as in the comment box, `Ctrl/⌘+Enter` sends; posts the comment and pushes the follow-up 3 days), **Mark done / Mark adopted / Close** or Reopen.
 - **Title** (renames on blur or Enter) and a property line: Owner (`#users` datalist; Enter reassigns; an unknown username is refused with a toast), Follow-up chip, From <meeting>, Created by … · N days ago.
 - **Meeting:** Outcomes (`ItemList`) with "Prepare next session →", and "Also updated: …" from `### Updated`. **Standard to write:** a banner with "Draft this standard →".
 - **Description card:** read mode renders the description (task ticks save at once, as in the quick look; `#123` opens that item). **Edit** (or double-click, or `E` from the quick look) switches to the editor: Write / Preview / Changes, status ("Unsaved changes · draft kept HH:MM"), Cancel (inline confirmation when there are changes), Save (`Ctrl/⌘+S`, also outside the text). Markers are hidden while editing and re-attached on save (`lib/markers.ts`).
@@ -622,6 +623,14 @@ Without a standards repository in Settings the screen only links to Settings. Ot
 - **Open merge request** → `proposeNew` / `proposeChange` (unchanged), toast `Merge request !N opened for review`, draft dropped, catalog reload, back to the list with the standard selected.
 
 ### 8.9 The editor (`src/editor/`, ported from GitLab Everything)
+
+**Which fields use it** (keep to this when adding a field):
+- Text that ends up as Markdown in GitLab (a description, a comment, a note, a nudge, meeting notes, a standard) uses the editor: full screen for long texts (meeting notes, descriptions, standards), the compact variant (compact toolbar, no line numbers, `Ctrl/⌘+Enter` submits) for short ones (comments, the nudge message).
+- A one-line field that takes Arch's capture syntax (Quick add) uses `LineEditor`: the same suggestions and highlighting, Enter submits.
+- Configuration (Settings: categories, teams; Prepare's "Other topics" list) and plain one-line fields (titles, owners, dates) stay ordinary inputs.
+- Fields designed in the Topics mockups follow the same rule: campaign and initiative descriptions, exception reasons, "Not affected" reasons and campaign nudges use the editor.
+- A popover holding an editor must not close when a suggestion is picked: `Popover` ignores clicks on elements that are no longer in the page (the suggestion list is removed on mousedown).
+
 
 The editor core is copied from GitLab Everything's wiki editor (`src/wiki/editor/*`, `src/lib/markdown/render.ts`, `src/lib/wiki/{checks,diff,tables}.ts`) and adapted; it is not a shared package. When fixing a bug in one, check the other.
 
@@ -750,6 +759,7 @@ They run against the built app in demo mode, so they need neither GitLab nor net
 Covered:
 - `meeting.e2e.ts`: capture with attendee chips, the Arch toolbar, `@` completion, card preview, Items tab, status bar and `Ctrl/⌘+S`, then the meeting in Meetings and the issues in "GitLab"; an unknown `@user` (highlight, Checks tab, panel badge, partial save with the failure reported); notes from Prepare (series hint, Changes against the agenda, ticking an agenda item in the preview turns it into DONE and closes the item); the draft surviving a reload, and Cancel discarding it.
 - `items.e2e.ts`: quick look task tick (saved, markers kept); ↑/↓, Enter, ←/→ and Esc; `E` opening the description editor without typing the key, `#` completion, save with markers and history; the edit conflict (Compare, Load their version; Save mine anyway); a comment that pushes the follow-up and closes the action; nudge; deep links and an unknown number.
+- `quickadd.e2e.ts`: `/` focuses Quick add; `@` and `#` suggestions; an action added with owner and date; an unknown `@user` flagged; `DONE #7` closes the item. `items.e2e.ts` also checks that the nudge message is the editor (focus, `#` suggestion, text in the posted comment).
 - `standards.e2e.ts`: a major change with a rule from `/`, the version shown, the body and whole-file diffs, the merge request in "GitLab"; refusal without a changelog note; the banner for another open proposal; a new standard's draft kept when leaving.
 
 Selectors are the ids and `data-*` attributes the screens already have (`#capture`, `#cap-editor`, `#item-screen[data-iid]`, `#desc-save`, `#std-submit`, `[data-view]`, `[data-tab]`, …): keep them stable, or update the tests with them.
@@ -870,6 +880,7 @@ Each entry: **goal**, then a sketch of the approach. Effort: S = hours, M = a da
 
 | Version | Date | Changes |
 |---|---|---|
+| v0.4.2 | 2026-12-03 | Quick add is a one-line editor with the meeting-notes suggestions and highlighting, and flags unknown people. The nudge message uses the compact editor. Rule for which fields use the editor (§8.9). Popovers stay open when an editor suggestion is picked. Browser tests for both (19). |
 | v0.4.1 | 2026-11-27 | Browser tests with Playwright in demo mode (`npm run test:e2e`, `e2e/`): meeting notes, quick look and item full screen, standard editor; fixed date and timezone, page-error guard. GitLab CI/CD pipeline (`.gitlab-ci.yml`) running unit tests, the CI sync build and the browser tests. `@playwright/test` pinned to the version of the CI image. |
 | v0.4 | 2026-11-26 | Full-screen editing everywhere, built on GitLab Everything's CodeMirror editor (ported into `src/editor/`): meeting notes (toolbar with Arch lines, attendee chips, card preview, Items/Outline/Checks/Keys panel, Changes against the agenda), item page `#/item/<iid>` (description editor with conflict-safe save and drafts, comment composer with push/close options, rail with follow-up, links and history), standard editor (Change/Details/Outline/Checks panel, merge request preview, whole-file diff, other-proposal banner). The drawer became a read-only quick look (task ticks save at once; ↑/↓, Enter, E, C). `@` completions use project members; Markdown is rendered and sanitised with DOMPurify. Fake GitLab writes system notes; demo database v3 with comments. New storage keys `arch.drafts.v1`, `arch.editor-prefs.v1`. |
 | v0.3 | 2026-11-26 | **Breaking for standards** (never used against a real GitLab): issue-based standards (`fu::standard`, `fu-std::*`, adoption checklists) replaced by documents in the standards repo (front matter, major.minor versions, changelog, categories), proposed in merge requests, mirrored to a project or group wiki with an index page, with optional per-team adoption cycles as `fu::adoption` issues. Standards screen (catalog, detail, editor, cycle form). `STANDARD:` lines create "Write standard" actions; `ADOPTED #id` closes adoption issues. Settings for wiki, categories, team leads and adoption deadline. Optional CI wiki sync (`npm run build:sync`). Demo database v2. |

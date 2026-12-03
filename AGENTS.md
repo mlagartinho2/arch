@@ -28,3 +28,4 @@ npm run dev       # manual check; click "Try it with demo data" (no GitLab neede
 - No `alert`, `confirm` or `prompt`.
 - Update `docs/SPEC.md` (and `README.md` if user-facing) in the same change as the behaviour change. Move backlog items to "done" or remove them when implemented.
 - **Keep the browser tests green.** A UI change that renames an id, a `data-view`/`data-tab` or a visible label used in `e2e/` must update the tests in the same change; a new screen or flow gets a test there.
+- **Text fields:** follow the rule in `docs/SPEC.md` §8.9: Markdown that goes to GitLab uses the editor (full or compact), capture syntax uses `LineEditor`, configuration stays a plain input. Don't add a bare `<textarea>` for GitLab text.

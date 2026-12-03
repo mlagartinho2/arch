@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { GitLab } from './lib/gitlab';
 import { createFakeGitLab } from './lib/demo';
 import { Service } from './lib/service';
@@ -11,6 +11,8 @@ import { AppCtx, useApp as useAppSafe, type CatalogState, type Ctx, type FullFoc
 import { Capture } from './components/Capture';
 import { Prepare } from './components/Prepare';
 import { QuickLook } from './components/QuickLook';
+import { LineEditor } from './editor/LineEditor';
+import { mentionsIn, useEditorData, useUnknownUsers } from './components/editorData';
 import { ItemScreen } from './components/ItemScreen';
 import { SettingsView } from './components/SettingsView';
 import { DecisionsView, FocusView, MeetingsView, MineView, WaitingView } from './components/Views';
@@ -266,7 +268,7 @@ export default function App() {
       }
       if (e.key === '/') {
         e.preventDefault();
-        document.getElementById('quickadd')?.focus();
+        document.querySelector<HTMLElement>('#quickadd .cm-content')?.focus();
       }
       if (e.key === 'n') {
         e.preventDefault(); // or the n would land in the meeting title
@@ -412,12 +414,13 @@ export default function App() {
 function QuickAdd() {
   const { svc, today, me, run, upsert, openItem, items, toast } = useAppSafe();
   const [text, setText] = useState('');
-  const ref = useRef<HTMLInputElement>(null);
   const opts = { today, me, defaultFollowUpDays: svc.settings.defaultFollowUpDays };
   const update = text.trim() ? parseUpdate(text, opts) : null;
   const parsed = text.trim() && !update ? parseLine(text, opts) ?? parseLine(`TODO: ${text}`, opts) : null;
   const target = update ? items.find((i) => i.iid === update.iid) : undefined;
   const problem = update ? updateProblem(update, target) : null;
+  const unknown = useUnknownUsers(mentionsIn(text));
+  const { completions, knowledge } = useEditorData('meeting', { unknown, keywords: true });
 
   const submit = async () => {
     if (update) {
@@ -442,18 +445,15 @@ function QuickAdd() {
 
   return (
     <div className="quickadd">
-      <input
+      <LineEditor
         id="quickadd"
-        ref={ref}
         value={text}
-        onChange={(e) => setText(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter') submit();
-          if (e.key === 'Escape') {
-            setText('');
-            ref.current?.blur();
-          }
-        }}
+        onChange={setText}
+        onSubmit={submit}
+        onEscape={() => setText('')}
+        completions={completions}
+        knowledge={knowledge}
+        label="Quick add"
         placeholder="Quick add — ACTION @anna: send C4 diagrams due:fri · DONE #7 · PUSH #7 due:mon   ( / )"
       />
       {update && (
@@ -469,6 +469,7 @@ function QuickAdd() {
         <div className="quickadd-preview">
           <KindTag kind={parsed.type} /> {parsed.title}
           {parsed.type !== 'decision' && <span className="muted"> → {parsed.assignee ? `@${parsed.assignee}` : 'me'}</span>}
+          {parsed.assignee && unknown.has(parsed.assignee.toLowerCase()) && <span className="err"> · @{parsed.assignee} is not a GitLab user</span>}
           {parsed.due && <span className="muted"> · {humanDue(parsed.due, today)}</span>}
           <span className="muted"> · Enter</span>
         </div>
