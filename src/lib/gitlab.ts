@@ -168,6 +168,13 @@ export class GitLab {
     return found;
   }
 
+  /** Projects of a group and its subgroups (not archived). */
+  groupProjects(group: string | number) {
+    return this.getAll<GlProject & { name: string; archived?: boolean }>(
+      `/groups/${GitLab.pid(group)}/projects?include_subgroups=true&archived=false&order_by=path&sort=asc`,
+    );
+  }
+
   projectMembers(project: string | number, query = '') {
     return this.get<GlUser[]>(
       `/projects/${GitLab.pid(project)}/members/all?per_page=20&query=${encodeURIComponent(query)}`,

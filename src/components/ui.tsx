@@ -9,6 +9,7 @@ export const KIND_LABEL: Record<Kind | 'standard', string> = {
   decision: 'Decision',
   meeting: 'Meeting',
   adoption: 'Adoption',
+  campaign: 'Campaign',
   standard: 'Standard to write',
 };
 

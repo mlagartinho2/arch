@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { resolveDate } from '../src/lib/dates';
 import { parseLine, parseNotes } from '../src/lib/parser';
-import { getMarker, setMarker } from '../src/lib/model';
+import { LABEL_DEFS, getMarker, setMarker } from '../src/lib/model';
 import { GitLab } from '../src/lib/gitlab';
 import { Service } from '../src/lib/service';
 import { createFakeGitLab, seedDb } from '../src/lib/demo';
@@ -108,7 +108,7 @@ describe('service against fake GitLab', () => {
 
   it('bootstraps labels', async () => {
     const { svc } = await setup(false);
-    expect(svc.missingLabels.length).toBe(4);
+    expect(svc.missingLabels.length).toBe(LABEL_DEFS.length);
     await svc.ensureLabels();
     await svc.init();
     expect(svc.missingLabels).toEqual([]);

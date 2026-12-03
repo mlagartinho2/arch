@@ -1,10 +1,41 @@
 import { joinMarkers, splitMarkers, toggleTask } from './markers';
-import { GitLab, type GlProject, type GlUser } from './gitlab';
+import { GitLab, GitLabError, type GlProject, type GlUser } from './gitlab';
 import { updateNote, type Draft, type UpdateDraft } from './parser';
-import type { Settings } from './settings';
+import type { Crew, Settings } from './settings';
 import { LABELS, LABEL_DEFS, setMarker, toItem, type Item } from './model';
 import { addDays, todayIso } from './dates';
 import { StandardsService } from './standardsService';
+import {
+  EMPTY_TOPICS,
+  campaignDescription,
+  parseTopicsYaml,
+  teamIssueDescription,
+  topicLabels,
+  withTopics,
+  type Severity,
+  type Team,
+  type TopicsConfig,
+} from './topics';
+
+/** Topics given to an item: the lead topic and related ones. */
+export interface TopicChoice {
+  lead?: string;
+  related: string[];
+}
+
+export interface CampaignInput {
+  title: string;
+  severity?: Severity;
+  due: string;
+  link?: string;
+  topics: TopicChoice;
+  /** GitLab username of the person who leads the campaign */
+  leadPerson: string;
+  /** Markdown copied into every team's issue */
+  text: string;
+  teams: { team: Team; contact?: string }[];
+  meetingIid?: number;
+}
 
 export interface MeetingInput {
   title: string;
@@ -20,17 +51,55 @@ export class Service {
 
   /** Standards: documents, wiki mirror and adoption cycles */
   std: StandardsService;
+  /** Topics, SMEs, teams and contacts from topics.yml */
+  topics: TopicsConfig = EMPTY_TOPICS;
 
   constructor(public gl: GitLab, public settings: Settings) {
-    this.std = new StandardsService(gl, settings, () => this.me, () => this.project.id);
+    this.std = new StandardsService(gl, settings, () => this.me, () => this.project.id, () => this.crews());
   }
 
   async init() {
-    const [me, project] = await Promise.all([this.gl.currentUser(), this.gl.project(this.settings.followupsProject)]);
+    const [me, project] = await Promise.all([this.gl.currentUser(), this.gl.project(this.settings.followupsProject), this.loadTopics()]);
     this.me = me;
     this.project = project;
     const existing = new Set((await this.gl.labels(project.id)).map((l) => l.name));
     this.missingLabels = LABEL_DEFS.filter((l) => !existing.has(l.name)).map((l) => l.name);
+  }
+
+  /** Reads topics.yml from the standards repository. Never throws: problems end up in `topics.problems`. */
+  async loadTopics(): Promise<TopicsConfig> {
+    const s = this.settings;
+    const file = s.topicsFile || 'topics.yml';
+    if (!s.standardsProject) return (this.topics = { ...EMPTY_TOPICS, missing: true });
+    try {
+      const p = await this.gl.project(s.standardsProject);
+      const urls = { webUrl: `${p.web_url}/-/blob/${p.default_branch}/${file}`, editUrl: `${p.web_url}/-/edit/${p.default_branch}/${file}` };
+      try {
+        this.topics = { ...parseTopicsYaml(await this.gl.rawFile(p.id, file, p.default_branch)), ...urls };
+      } catch (e) {
+        if (!(e instanceof GitLabError && e.status === 404)) throw e;
+        const create = `${p.web_url}/-/new/${p.default_branch}?file_name=${encodeURIComponent(file)}`;
+        this.topics = { ...EMPTY_TOPICS, missing: true, webUrl: create, editUrl: create };
+      }
+    } catch (e) {
+      this.topics = { ...EMPTY_TOPICS, problems: [`Couldn't read ${file}: ${(e as Error).message}`] };
+    }
+    return this.topics;
+  }
+
+  /**
+   * Teams that adopt standards and take part in campaigns: from topics.yml when it lists teams, else from Settings.
+   * For a standards category, the team's contact for the topic that owns the category is the usual responsible person.
+   */
+  crews(category?: string): Crew[] {
+    const teams = this.topics.teams;
+    if (!teams.length) return this.settings.crews;
+    const topic = category ? this.topics.topics.find((t) => t.categories.includes(category)) : undefined;
+    return teams.map((t) => ({
+      name: t.name,
+      handle: t.group ? `@${t.group}` : undefined,
+      lead: (topic && t.contacts[topic.id]) || this.settings.crews.find((c) => c.name === t.name)?.lead || Object.values(t.contacts)[0],
+    }));
   }
 
   async ensureLabels() {
@@ -66,7 +135,7 @@ export class Service {
     return [u.id];
   }
 
-  async createItem(d: Draft, meetingIid?: number): Promise<Item> {
+  async createItem(d: Draft, meetingIid?: number, topics?: TopicChoice): Promise<Item> {
     const pid = this.project.id;
     const from = meetingIid ? `From meeting #${meetingIid}\n\n` : '';
     let description: string;
@@ -91,6 +160,7 @@ export class Service {
       assignee_ids = await this.assigneeIds(d.assignee);
     }
     if (meetingIid) description = setMarker(description, 'meeting', String(meetingIid));
+    if (topics?.lead || topics?.related.length) labels = [labels, ...topicLabels(topics.lead, topics.related)].join(',');
 
     let issue = await this.gl.createIssue(pid, { title, description, labels, assignee_ids, due_date });
     if (d.type === 'decision') issue = await this.gl.updateIssue(pid, issue.iid, { state_event: 'close' });
@@ -155,14 +225,15 @@ export class Service {
   }
 
   /** Creates the meeting record and every new item in it, applies updates to existing items, and links it all together. */
-  async captureMeeting(m: MeetingInput, drafts: Draft[], onProgress?: (msg: string) => void, updates: UpdateDraft[] = []) {
+  async captureMeeting(m: MeetingInput, drafts: Draft[], onProgress?: (msg: string) => void, updates: UpdateDraft[] = [], topicId?: string) {
+    const topics = topicId ? { lead: topicId, related: [] } : undefined;
     const pid = this.project.id;
     onProgress?.('Creating meeting record…');
     const header = [`**Date:** ${m.date}`, m.attendees ? `**Attendees:** ${m.attendees}` : ''].filter(Boolean).join('  \n');
     const meeting = await this.gl.createIssue(pid, {
       title: `${m.title} (${m.date})`,
       description: `${header}\n\n## Notes\n\n${m.notes.trim()}\n`,
-      labels: LABELS.meeting,
+      labels: [LABELS.meeting, ...(topicId ? topicLabels(topicId, []) : [])].join(','),
     });
     const created: Item[] = [];
     const updated: { iid: number; title: string; summary: string }[] = [];
@@ -170,7 +241,7 @@ export class Service {
     for (const [i, d] of drafts.entries()) {
       onProgress?.(`Creating ${d.type} ${i + 1}/${drafts.length}…`);
       try {
-        created.push(await this.createItem(d, meeting.iid));
+        created.push(await this.createItem(d, meeting.iid, topics));
       } catch (e) {
         errors.push(`${d.title}: ${(e as Error).message}`);
       }
@@ -256,6 +327,79 @@ export class Service {
 
   notes(it: Item) {
     return this.gl.notes(it.projectId, it.iid);
+  }
+
+  /** Sets the lead topic and the related topics (labels topic::<id> and topic:<id>). */
+  setTopics(it: Item, t: TopicChoice) {
+    return this.gl.updateIssue(it.projectId, it.iid, { labels: withTopics(it.labels, t.lead, t.related).join(',') }).then(toItem);
+  }
+
+  /**
+   * Creates a campaign: one issue for the campaign, assigned to its lead, and one issue per team, assigned to the team's
+   * contact, with the team's components (projects in its GitLab group) as a checklist. Every issue carries the topic labels.
+   */
+  async createCampaign(c: CampaignInput, onProgress?: (msg: string) => void) {
+    const pid = this.project.id;
+    const labels = topicLabels(c.topics.lead, c.topics.related);
+    if (c.severity) labels.push(`severity::${c.severity}`);
+    onProgress?.('Creating the campaign…');
+    let description = campaignDescription({ text: c.text, severity: c.severity, link: c.link });
+    if (c.meetingIid) description = setMarker(`From meeting #${c.meetingIid}\n\n${description}`, 'meeting', String(c.meetingIid));
+    const parent = await this.gl.createIssue(pid, {
+      title: c.title,
+      description,
+      labels: [LABELS.campaign, ...labels].join(','),
+      assignee_ids: await this.assigneeIds(c.leadPerson === this.me.username ? undefined : c.leadPerson),
+      due_date: c.due,
+    });
+    const issues: Item[] = [];
+    const errors: string[] = [];
+    for (const [n, { team, contact }] of c.teams.entries()) {
+      onProgress?.(`Creating the issue for ${team.name} (${n + 1}/${c.teams.length})…`);
+      try {
+        const components = team.group
+          ? (await this.gl.groupProjects(team.group).catch(() => [])).map((p) => p.path_with_namespace.split('/').pop()!)
+          : [];
+        const assignee = contact ? await this.gl.userByUsername(contact) : null;
+        if (contact && !assignee) errors.push(`${team.name}: @${contact} is not a GitLab user; the issue is unassigned`);
+        const issue = await this.gl.createIssue(pid, {
+          title: `${team.name}: ${c.title}`,
+          description: teamIssueDescription({ campaignIid: parent.iid, text: c.text, team: team.name, contact: assignee ? contact : undefined, due: c.due, components, link: c.link }),
+          labels: [LABELS.campaignTeam, ...labels].join(','),
+          assignee_ids: assignee ? [assignee.id] : undefined,
+          due_date: c.due,
+        });
+        await this.gl.linkIssues(pid, parent.iid, pid, issue.iid).catch(() => undefined);
+        issues.push(toItem(issue)!);
+      } catch (e) {
+        errors.push(`${team.name}: ${(e as Error).message}`);
+      }
+    }
+    onProgress?.('Listing the teams in the campaign…');
+    const list = issues.map((i) => `- #${i.iid} ${i.campaign?.team}${i.assignee ? ` → @${i.assignee.username}` : ''}`).join('\n');
+    const updated = await this.gl.updateIssue(pid, parent.iid, { description: `${(parent.description ?? "").trimEnd()}\n\n### Teams\n\n${list}\n` });
+    if (c.meetingIid) await this.gl.linkIssues(pid, c.meetingIid, pid, parent.iid).catch(() => undefined);
+    return { campaign: toItem(updated)!, issues, errors };
+  }
+
+  /** A team's campaign issue: done. */
+  async markFixed(it: Item, note?: string) {
+    const r = toItem(await this.gl.updateIssue(it.projectId, it.iid, { state_event: 'close' }));
+    await this.gl.addNote(it.projectId, it.iid, note ? `✅ Fixed: ${note}` : '✅ Fixed');
+    return r;
+  }
+
+  /** A team's campaign issue: the campaign doesn't concern the team. */
+  async markNotAffected(it: Item, reason?: string) {
+    const r = toItem(await this.gl.updateIssue(it.projectId, it.iid, { state_event: 'close', description: setMarker(it.description, 'outcome', 'not-affected') }));
+    await this.gl.addNote(it.projectId, it.iid, reason ? `➖ Not affected: ${reason}` : '➖ Not affected');
+    return r;
+  }
+
+  /** Comment that @-mentions the assignee, without moving the date (a campaign's deadline stays the deadline). */
+  remind(it: Item, message: string) {
+    const who = it.assignee ? `@${it.assignee.username} ` : '';
+    return this.gl.addNote(it.projectId, it.iid, `${who}${message}`.trim());
   }
 
   /** Comment that @-mentions the assignee, so GitLab notifies them, and push the follow-up date. */

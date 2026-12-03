@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { GitLab } from './lib/gitlab';
 import { createFakeGitLab } from './lib/demo';
 import { Service } from './lib/service';
@@ -17,6 +17,8 @@ import { ItemScreen } from './components/ItemScreen';
 import { SettingsView } from './components/SettingsView';
 import { DecisionsView, FocusView, MeetingsView, MineView, WaitingView } from './components/Views';
 import { Standards } from './components/Standards';
+import { MatrixView, TopicsScreen, topicHref, useHash } from './components/Topics';
+import { myTopics } from './lib/topics';
 import { KindTag } from './components/ui';
 import { ArchMark } from './components/ArchMark';
 
@@ -40,10 +42,12 @@ const TITLES: Record<View, string> = {
   capture: 'Capture meeting notes',
   prepare: 'Prepare a meeting',
   settings: 'Settings',
+  topics: 'Topics',
+  matrix: 'Team × topic',
 };
 
 function viewFromHash(fallback: View = 'focus'): View {
-  const h = location.hash.replace('#/', '') as View;
+  const h = location.hash.replace('#/', '').split('/')[0] as View;
   return h in TITLES ? h : itemFromHash() ? fallback : 'focus';
 }
 
@@ -89,6 +93,7 @@ export default function App() {
   const [toasts, setToasts] = useState<{ id: number; msg: string; kind: 'ok' | 'err' }[]>([]);
   const [busy, setBusy] = useState(0);
   const [loadedAt, setLoadedAt] = useState<Date | null>(null);
+  const hash = useHash();
   const today = todayIso();
 
   const toast = useCallback((msg: string, kind: 'ok' | 'err' = 'ok') => {
@@ -115,10 +120,18 @@ export default function App() {
 
   useEffect(() => setCatalog({ loading: false }), [svc]);
 
+  // init() already reads topics.yml; later reloads read it again, so edits to it show up on ↻.
+  const firstLoad = useRef(true);
   const reload = useCallback(async () => {
     if (!svc) return;
-    setItems(await svc.loadItems());
+    const again = !firstLoad.current;
+    firstLoad.current = false;
+    const [list] = await Promise.all([svc.loadItems(), again ? svc.loadTopics() : null]);
+    setItems(list);
     setLoadedAt(new Date());
+  }, [svc]);
+  useEffect(() => {
+    firstLoad.current = true;
   }, [svc]);
 
   useEffect(() => {
@@ -151,14 +164,17 @@ export default function App() {
     if (v === 'capture') setSelected(null);
   }, []);
 
+  /** Where to go back to from the full-screen item (e.g. a topic page, whose hash has more than the view's name). */
+  const [backHash, setBackHash] = useState('');
   const openFull = useCallback((iid: number, focus?: FullFocus) => {
     setFull({ iid, focus });
+    if (!location.hash.startsWith('#/item/')) setBackHash(location.hash);
     if (location.hash !== `#/item/${iid}`) location.hash = `#/item/${iid}`;
   }, []);
   const closeFull = useCallback(() => {
     setFull(null);
-    location.hash = `#/${view}`;
-  }, [view]);
+    location.hash = backHash && backHash.replace('#/', '').split('/')[0] === view ? backHash : `#/${view}`;
+  }, [view, backHash]);
 
   const run = useCallback(
     async <T,>(label: string, fn: () => Promise<T>) => {
@@ -334,6 +350,25 @@ export default function App() {
               {counts[v.id] ? <span className={`nav-count ${v.id === 'focus' ? 'alert' : ''}`}>{counts[v.id]}</span> : null}
             </button>
           ))}
+          {svc.topics.topics.length > 0 || svc.topics.missing ? (
+            <div className="nav-group" id="nav-topics">
+              <div className="nav-group-h">Topics</div>
+              <button className={`nav-item ${view === 'topics' && hash.replace(/^#\/topics\/?/, '') === '' ? 'active' : ''}`} onClick={() => go('topics')} data-nav="topics">
+                <span className="nav-icon">▦</span>Portfolio
+              </button>
+              {svc.topics.teams.length > 0 && (
+                <button className={`nav-item ${view === 'matrix' ? 'active' : ''}`} onClick={() => go('matrix')} data-nav="matrix">
+                  <span className="nav-icon">▥</span>Team matrix
+                </button>
+              )}
+              {myTopics(svc.topics, me).map((t) => (
+                <a key={t.id} className={`nav-item sub ${hash.startsWith(topicHref(t.id)) ? 'active' : ''}`} href={topicHref(t.id)} data-nav={`topic-${t.id}`}>
+                  <span className="nav-icon">·</span>
+                  {t.name}
+                </a>
+              ))}
+            </div>
+          ) : null}
           <div className="nav-foot">
             <button className="nav-item" onClick={() => go('settings')}>
               <span className="nav-icon">⚙</span>Settings
@@ -380,6 +415,8 @@ export default function App() {
             {view === 'meetings' && <MeetingsView />}
             {view === 'capture' && <Capture />}
             {view === 'prepare' && <Prepare key={prepPreset.id} preset={prepPreset.preset} />}
+            {view === 'topics' && <TopicsScreen />}
+            {view === 'matrix' && <MatrixView />}
           </div>
         </main>
 

@@ -1,6 +1,6 @@
 // Standards: documents in a repository (reviewed in merge requests), mirrored to a wiki, with optional adoption cycles.
 import type { GitLab, GlCommit, GlMergeRequest, GlProject, GlUser } from './gitlab';
-import { categoryLabel, wikiTarget, type Settings } from './settings';
+import { categoryLabel, wikiTarget, type Crew, type Settings } from './settings';
 import { LABELS, adoptionDescription, adoptionTitle, isAdopted, setMarker, toItem, type Item } from './model';
 import {
   changesSince,
@@ -85,6 +85,8 @@ export class StandardsService {
     private me: () => GlUser,
     /** Project id of the follow-ups project, where adoption issues live */
     private followupsId: () => number,
+    /** Teams (from topics.yml, else Settings), with the usual responsible person for a category */
+    private crews: (category?: string) => Crew[] = () => settings.crews,
   ) {}
 
   get configured() {
@@ -303,7 +305,7 @@ export class StandardsService {
           .pop();
         const user = await this.gl.userByUsername(t.responsible);
         if (!user) throw new Error(`GitLab user @${t.responsible} not found`);
-        const crew = this.settings.crews.find((c) => c.name === t.team);
+        const crew = this.crews(doc.meta.category).find((c) => c.name === t.team);
         const issue = await this.gl.createIssue(pid, {
           title: adoptionTitle(doc.meta.title, version, t.team),
           description: adoptionDescription({

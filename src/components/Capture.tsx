@@ -18,6 +18,7 @@ import {
 import { mentionsIn, useEditorData, useUnknownUsers } from './editorData';
 import { useApp } from './ctx';
 import { Avatar, KindTag } from './ui';
+import { topicOfMeeting } from '../lib/topics';
 
 const DRAFT_KEY = 'arch.capture-draft.v1';
 
@@ -165,6 +166,7 @@ export function Capture() {
     if (add.length) setAttendees([...new Set([...attendeeTokens, ...add])]);
     setWho('');
   };
+  const roundTopic = topicOfMeeting(svc.topics, f.title);
   const save = async () => {
     if (progress) return;
     if (!f.title.trim()) {
@@ -177,7 +179,7 @@ export function Capture() {
       return;
     }
     setBanner(null);
-    const res = await run('', () => svc.captureMeeting(f, selected, setProgress, selectedUpdates));
+    const res = await run('', () => svc.captureMeeting(f, selected, setProgress, selectedUpdates, roundTopic?.id));
     setProgress('');
     if (!res) return;
     toast(`Meeting saved: ${res.created.length} new, ${res.updated.length} updated`);
@@ -252,6 +254,11 @@ export function Capture() {
             <span id="cap-series-hint">
               {thisSeries ? `recurring, session ${thisSeries.sessions.length + 1}` : f.title.trim() ? 'one-off meeting' : 'recurring meetings are matched by title'}
             </span>
+            {roundTopic && (
+              <span id="cap-topic-hint" title={`New items get the ${roundTopic.name} topic (label topic::${roundTopic.id})`}>
+                · {roundTopic.name} round: new items get the topic
+              </span>
+            )}
           </span>
         </div>
         <Segmented value={view} onChange={setView} label="View" options={[['write', 'Write'], ['split', 'Split'], ['preview', 'Preview'], ['changes', 'Changes']]} />

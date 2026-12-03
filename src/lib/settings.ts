@@ -38,6 +38,8 @@ export interface Settings {
   wikiPath: string;
   /** Wiki folder for the mirrored pages; the index page lives at this slug */
   wikiPrefix: string;
+  /** Topics, SMEs, teams and contacts: a YAML file in the standards repository */
+  topicsFile: string;
   /** Categories of standards */
   categories: Category[];
   /** Teams (crews) that may have to adopt standards */
@@ -80,6 +82,7 @@ export const defaultSettings: Settings = {
   wikiKind: 'project',
   wikiPath: '',
   wikiPrefix: 'standards',
+  topicsFile: 'topics.yml',
   categories: DEFAULT_CATEGORIES,
   crews: [],
   adoptionDays: 30,

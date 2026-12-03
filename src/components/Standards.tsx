@@ -211,8 +211,8 @@ function StdDetail({ entry, onClose, onChange }: { entry: StandardEntry; onClose
   // Every configured team already has a live issue (open or adopted) for the current version.
   const current = cycles.find((c) => c.version === m.version);
   const allCovered =
-    svc.settings.crews.length > 0 &&
-    svc.settings.crews.every((t) => current?.issues.some((i) => i.adoption!.team === t.name && !i.adoption!.outcome));
+    svc.crews().length > 0 &&
+    svc.crews().every((t) => current?.issues.some((i) => i.adoption!.team === t.name && !i.adoption!.outcome));
 
   useEffect(() => {
     setCycleOpen(false);
@@ -391,7 +391,7 @@ function StdDetail({ entry, onClose, onChange }: { entry: StandardEntry; onClose
 
 function CycleForm({ entry, onDone }: { entry: StandardEntry; onDone: () => void }) {
   const { svc, items, today, run, reload, toast, go } = useApp();
-  const crews = svc.settings.crews;
+  const crews = svc.crews(entry.doc.meta.category);
   const due0 = addDays(today, svc.settings.adoptionDays || 30);
   const [rows, setRows] = useState(() =>
     crews.map((c) => {
@@ -406,7 +406,7 @@ function CycleForm({ entry, onDone }: { entry: StandardEntry; onDone: () => void
   if (!crews.length) {
     return (
       <div className="muted small">
-        Add your teams (with their usual responsible person) in <a href="#/settings" onClick={() => go('settings')}>Settings</a> first.
+        Add your teams to topics.yml (see Topics), or with their usual responsible person in <a href="#/settings" onClick={() => go('settings')}>Settings</a>, first.
       </div>
     );
   }

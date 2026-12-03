@@ -8,6 +8,8 @@ export const LABELS = {
   action: 'fu::action',
   decision: 'fu::decision',
   adoption: 'fu::adoption',
+  campaign: 'fu::campaign',
+  campaignTeam: 'fu::campaign-team',
 } as const;
 
 export const LABEL_DEFS: { name: string; color: string; description: string }[] = [
@@ -15,9 +17,11 @@ export const LABEL_DEFS: { name: string; color: string; description: string }[] 
   { name: LABELS.action, color: '#d9534f', description: 'Arch: action item / follow-up' },
   { name: LABELS.decision, color: '#5cb85c', description: 'Arch: decision record' },
   { name: LABELS.adoption, color: '#8e44ad', description: 'Arch: one team adopting one version of a standard' },
+  { name: LABELS.campaign, color: '#c0392b', description: 'Arch: a campaign or initiative that every concerned team has to act on' },
+  { name: LABELS.campaignTeam, color: '#e67e22', description: "Arch: one team's part of a campaign" },
 ];
 
-export type Kind = 'action' | 'decision' | 'meeting' | 'adoption';
+export type Kind = 'action' | 'decision' | 'meeting' | 'adoption' | 'campaign';
 
 /** An adoption issue: one team adopting one version of one standard. */
 export interface AdoptionRef {
@@ -55,6 +59,8 @@ export interface Item {
   adoption?: AdoptionRef;
   /** An action created from a "STANDARD:" line: a standard still to be written */
   newStandard?: boolean;
+  /** Set on a team's issue in a campaign (an action labelled fu::campaign-team) */
+  campaign?: { iid: number; team: string; outcome?: 'not-affected' };
 }
 
 // ---------- hidden markers stored in issue descriptions ----------
@@ -117,6 +123,8 @@ export function adoptionDescription(o: {
 
 export function kindOf(labels: string[]): Kind | null {
   if (labels.includes(LABELS.meeting)) return 'meeting';
+  if (labels.includes(LABELS.campaign)) return 'campaign';
+  if (labels.includes(LABELS.campaignTeam)) return 'action';
   if (labels.includes(LABELS.adoption)) return 'adoption';
   if (labels.includes(LABELS.decision)) return 'decision';
   if (labels.includes(LABELS.action)) return 'action';
@@ -157,6 +165,14 @@ export function toItem(i: GlIssue): Item | null {
     }
   }
   if (kind === 'action' && getMarker(desc, 'newstandard')) item.newStandard = true;
+  if (i.labels.includes(LABELS.campaignTeam)) {
+    const c = Number(getMarker(desc, 'campaign'));
+    const team = getMarker(desc, 'team');
+    if (c && team) {
+      item.campaign = { iid: c, team: decodeURIComponent(team) };
+      if (getMarker(desc, 'outcome') === 'not-affected') item.campaign.outcome = 'not-affected';
+    }
+  }
   return item;
 }
 

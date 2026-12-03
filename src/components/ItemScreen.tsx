@@ -11,6 +11,7 @@ import { mdRender } from '../editor/markdown';
 import { drafts } from '../editor/drafts';
 import { Banner, DiffView, FormatTools, MarkdownView, MOD, Popover, Segmented, timeOf, toggleTaskInView, ToolButton, useSaveShortcut, type BannerState } from '../editor/parts';
 import { mentionsIn, useEditorData, useUnknownUsers } from './editorData';
+import { CampaignLink, TopicsProp } from './Topics';
 import { useApp, type FullFocus } from './ctx';
 import { ItemList } from './ItemRow';
 import { Avatar, Due, KindTag } from './ui';
@@ -204,6 +205,8 @@ function ItemPage({ item, focus, prev, next, backLabel, onClose, today }: { item
                   </a>
                 </span>
               )}
+              {(item.kind === 'action' || item.kind === 'decision' || item.kind === 'campaign' || item.kind === 'meeting') && <TopicsProp item={item} />}
+              <CampaignLink item={item} />
               <span className="prop2 muted">
                 Created by {item.author.name} · {ago(item.createdAt, today)}
               </span>

@@ -8,6 +8,7 @@ import { seriesName } from '../lib/prep';
 import { mdRender } from '../editor/markdown';
 import { MarkdownView } from '../editor/parts';
 import { useApp } from './ctx';
+import { CampaignLink, TopicTags } from './Topics';
 import { ItemList } from './ItemRow';
 import { Avatar, Due, KindTag } from './ui';
 
@@ -69,6 +70,10 @@ export function QuickLook({ item, onClose }: { item: Item; onClose: () => void }
             </a>
           </span>
         )}
+      </div>
+      <div className="ql-topics">
+        <TopicTags labels={item.labels} />
+        <CampaignLink item={item} />
       </div>
       {trackable && (
         <div className="ql-acts">

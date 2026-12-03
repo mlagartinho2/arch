@@ -89,6 +89,8 @@ While typing: `/` opens the insert menu (Arch lines, rules, tables, callouts…)
 | Action | Issue labelled `fu::action`, with an assignee and a due date (the follow-up date) |
 | Decision | Issue labelled `fu::decision`, closed |
 | Adoption | Issue labelled `fu::adoption`: one team adopting one version of a standard, assigned to the team's responsible person, due by the deadline. Closed = adopted |
+| Campaign / initiative | Issue labelled `fu::campaign` (assigned to its lead, due by the deadline) plus one issue per team labelled `fu::campaign-team`, assigned to the team's contact |
+| Topics | Labels `topic::<id>` (the lead topic) and `topic:<id>` (related topics); campaigns also get `severity::<level>` |
 | Standard | **Not an issue**: a markdown file `<folder>/<category>/<id>.md` in the standards repository (see *Standards* below) |
 | Link to meeting | Hidden marker `<!-- fu:meeting=N -->` in the description, a "From meeting #N" line, and a *relates to* issue link |
 
@@ -126,6 +128,27 @@ A standard is a document first. Adoption is optional and separate.
 
 After every merge the job publishes new versions, refreshes the index and removes pages of deleted standards.
 
+## Topics
+
+Decentral topics (Architecture, Java, REST services, AI, SRE, DevOps, Test management, Frontends …) each have an SME who drives them across the teams; cross-cutting topics (Vulnerabilities …) are driven through campaigns. They are configured in `topics.yml` in the standards repository (change it through a merge request):
+
+```yaml
+topics:
+  - { id: java, name: Java, kind: decentral, sme: lukas.brunner, deputy: priya.nair, categories: [java], round: Java round, every: 14 }
+  - { id: vulnerabilities, name: Vulnerabilities, kind: cross-cutting, sme: daniel.frei, categories: [security] }
+teams:
+  - name: Payments
+    group: platform/crew-payments      # the team's GitLab group: its projects are the team's components
+    contacts: { java: priya.nair, vulnerabilities: priya.nair }
+```
+
+- **Portfolio**: every topic at a glance; **My topics** (where you're SME or deputy) is the default filter, and they're listed in the navigation.
+- **Topic page**: the round, the backlog, initiatives or campaigns, decisions, standards with their adoption, and each team's contact.
+- **Team matrix**: what each team still owes each topic (standards to adopt, initiatives, campaigns), late cells in red, with Remind.
+- **Campaigns / initiatives**: one issue per team, assigned to the team's contact, with the team's components as a checklist. Track them together: Fixed, Not affected (with a reason), Remind late teams.
+- Items get a lead topic and related topics (item full screen → Topics). Items captured in a topic's round (a meeting titled like its `round`) get the topic automatically.
+- When `topics.yml` lists teams, they replace the teams in Settings.
+
 ## Views
 
 - **Focus**: what's overdue, due today and due in the next 7 days, plus counters.
@@ -148,6 +171,7 @@ src/lib/standards.ts          standard documents: front matter, versions, change
 src/lib/standardsService.ts   catalog, merge requests, wiki publishing, adoption cycles
 scripts/sync-standards-wiki.ts   the optional CI wiki sync (npm run build:sync)
 src/lib/prep.ts      meeting preparation: series, attendees, agenda
+src/lib/topics.ts    topics.yml, topic labels, team × topic matrix, campaigns
 src/lib/demo.ts      in-memory fake GitLab (demo mode + tests)
 src/editor/          the Markdown editor (CodeMirror 6), renderer, checks and completions, ported from GitLab Everything
 src/components/      React views (no UI library)
