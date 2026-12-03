@@ -5,6 +5,7 @@ import type { EditorView } from '@codemirror/view';
 import { codeBlock, COMMANDS, insertTable, tableOp, type CommandId } from './commands';
 import { collapseDiff, diffStats, lineDiff } from './diff';
 import { findAnchor, type Heading } from './markdown';
+import { renderDiagrams } from './diagrams';
 import type { Check } from './checks';
 import type { EditorHandle } from './MarkdownEditor';
 import DOMPurify from 'dompurify';
@@ -152,7 +153,7 @@ export function MenuButton({ menu, open, setOpen }: { menu: MenuDef; open: strin
 const INSERT: { id: CommandId; label: string; hint: string; icon: string }[] = [
   { id: 'note', label: 'Note', hint: 'Blue callout', icon: 'ⓘ' }, { id: 'warning', label: 'Warning', hint: 'Amber callout', icon: '⚠' },
   { id: 'tip', label: 'Tip', hint: 'Green callout', icon: '✦' }, { id: 'caution', label: 'Caution', hint: 'Red callout', icon: '⛔' },
-  { id: 'details', label: 'Collapsible section', hint: 'Hidden until expanded', icon: '▸' }, { id: 'mermaid', label: 'Flowchart', hint: 'Mermaid, rendered by GitLab', icon: '⇄' },
+  { id: 'details', label: 'Collapsible section', hint: 'Hidden until expanded', icon: '▸' }, { id: 'mermaid', label: 'Flowchart', hint: 'Mermaid diagram', icon: '⇄' },
   { id: 'footnote', label: 'Footnote', hint: 'Numbered note at the end', icon: '¹' }, { id: 'toc', label: 'Table of contents', hint: 'From the headings', icon: '☰' },
   { id: 'date', label: "Today's date", hint: 'YYYY-MM-DD', icon: '📅' }, { id: 'kbd', label: 'Keyboard key', hint: '<kbd>', icon: '⌨' },
 ];
@@ -352,6 +353,12 @@ export const MarkdownView = forwardRef<HTMLDivElement, ViewProps>(function Markd
   const inner = useRef<HTMLDivElement | null>(null);
   const onClick = (e: MouseEvent<HTMLDivElement>) => {
     const target = e.target as HTMLElement;
+    const toggle = target.closest('[data-code-toggle]');
+    if (toggle) {
+      const shown = toggle.closest('.diagram')?.classList.toggle('show-code');
+      toggle.textContent = shown ? 'Diagram' : 'Code';
+      return;
+    }
     const cp = target.closest('[data-copy]');
     if (cp) { navigator.clipboard?.writeText(cp.closest('.code')?.querySelector('pre')?.innerText || '').catch(() => undefined); cp.textContent = 'Copied'; return; }
     if (target instanceof HTMLInputElement && target.classList.contains('task')) {
@@ -374,6 +381,8 @@ export const MarkdownView = forwardRef<HTMLDivElement, ViewProps>(function Markd
     }
     if ((a.getAttribute('href') || '').startsWith('#')) e.preventDefault();
   };
+  // React replaces the HTML only when it changes; draw the Mermaid diagrams in it each time.
+  useLayoutEffect(() => renderDiagrams(inner.current), [html]);
   return (
     <div
       id={id}

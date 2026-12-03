@@ -52,7 +52,7 @@ export const SLASH: Slash[] = [
   { id: 'hr', label: 'Divider', detail: 'Horizontal rule', group: 'Blocks' }, { id: 'details', label: 'Collapsible section', detail: 'Hidden until expanded', group: 'Blocks' },
   { id: 'note', label: 'Note', detail: 'Blue callout', group: 'Blocks' }, { id: 'warning', label: 'Warning', detail: 'Amber callout', group: 'Blocks' },
   { id: 'tip', label: 'Tip', detail: 'Green callout', group: 'Blocks' }, { id: 'caution', label: 'Caution', detail: 'Red callout', group: 'Blocks' },
-  { id: 'mermaid', label: 'Flowchart', detail: 'Mermaid diagram (rendered by GitLab)', group: 'Blocks', modes: ['description', 'standard'] },
+  { id: 'mermaid', label: 'Flowchart', detail: 'Mermaid diagram', group: 'Blocks', modes: ['description', 'standard'] },
   { id: 'date', label: "Today's date", detail: 'YYYY-MM-DD', group: 'Text' },
 ];
 export const slashFor = (mode: EditorMode) => SLASH.filter((s) => !s.modes || s.modes.includes(mode));

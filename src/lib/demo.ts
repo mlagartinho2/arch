@@ -2,6 +2,20 @@
 import type { FetchFn, GlIssue, GlNote, GlUser } from './gitlab';
 import { addDays, todayIso } from './dates';
 import { LABEL_DEFS, LABELS, adoptionDescription, adoptionTitle, setMarker } from './model';
+
+/** Demo flowchart: shows that Mermaid blocks are drawn in Arch, as in GitLab. */
+const GATEWAY_FLOW = [
+  'Cut-over plan:',
+  '',
+  '```mermaid',
+  'flowchart LR',
+  '  A[Callbacks on old gateway] --> B{Contract tests green?}',
+  '  B -->|Yes| C[Route 10% via new gateway]',
+  '  B -->|No| A',
+  '  C --> D[Route 100%]',
+  '  D --> E[Switch off old route]',
+  '```',
+].join('\n');
 import {
   newStandardDoc,
   nextVersion,
@@ -255,7 +269,7 @@ export function seedDb(today = todayIso(), opts: { labels?: boolean } = { labels
   });
   mk({ title: 'Share load-test results of the new gateway', labels: [LABELS.action], assignee: 'jonas.weber', due: -2, ago: 6, desc: from(m1)('') });
   mk({ title: 'Inventory services still on RabbitMQ', labels: [LABELS.action], assignee: 'sofia.ricci', due: 2, ago: 6, desc: from(m1)('') });
-  mk({ title: 'Migrate payment-callbacks to the new API gateway', labels: [LABELS.action], assignee: 'priya.nair', due: 5, ago: 2, desc: from(m2)('') });
+  mk({ title: 'Migrate payment-callbacks to the new API gateway', labels: [LABELS.action], assignee: 'priya.nair', due: 5, ago: 2, desc: from(m2)(GATEWAY_FLOW) });
   mk({ title: "Review Priya's gateway migration plan", labels: [LABELS.action], assignee: 'marco', due: 0, ago: 2, desc: from(m2)('') });
   mk({ title: 'Book slot at the next Tech Council for the API guidelines', labels: [LABELS.action], assignee: 'marco', due: 9, ago: 1 });
   mk({ title: 'Confirm budget for the observability POC', labels: [LABELS.action], assignee: 'lukas.brunner', due: 12, ago: 4 });

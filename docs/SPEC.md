@@ -1,7 +1,7 @@
 # Arch: Product & Technical Specification
 
 > Audience: engineers and AI coding agents extending this codebase.
-> Status: v0.4.2 (2026-12-03: Quick add and the nudge message use the editor; v0.4.1: browser tests with Playwright; v0.4: full-screen editors built on GitLab Everything's Markdown editor, read-only quick look; see §15 Changelog). This document describes **what exists today**. §12 lists known gaps and §13 a prioritized enhancement backlog.
+> Status: v0.4.3 (2026-12-03: Mermaid diagrams are drawn in the page; v0.4.2: Quick add and the nudge message use the editor; v0.4.1: browser tests with Playwright; v0.4: full-screen editors built on GitLab Everything's Markdown editor, read-only quick look; see §15 Changelog). This document describes **what exists today**. §12 lists known gaps and §13 a prioritized enhancement backlog.
 > Keep this file current: any change to behaviour, data contracts or architecture must update the matching section in the same change.
 
 ---
@@ -113,6 +113,7 @@ TypeScript is `strict` with `noUnusedLocals` and `noUnusedParameters`. There is 
 | `src/editor/diff.ts`, `tables.ts` | Line diff (with collapsed unchanged runs) and Markdown table model, from GitLab Everything |
 | `src/editor/MarkdownEditor.tsx` | React wrapper around one CodeMirror view |
 | `src/editor/LineEditor.tsx` | One-line editor for Quick add: Arch suggestions and highlighting, Enter submits |
+| `src/editor/diagrams.ts` | Draws ` ```mermaid ` blocks in `MarkdownView` (Mermaid loaded on first use, sanitised SVG, cache) |
 | `src/editor/parts.tsx` | Shared editor UI: preferences, toolbar and menus, side-panel tabs, diff view, `MarkdownView` (sanitised), scroll sync, save shortcut, banner |
 | `src/editor/drafts.ts` | Per-document drafts in localStorage |
 | `src/components/SettingsView.tsx` | Settings form, connection test, demo switch |
@@ -641,7 +642,8 @@ The editor core is copied from GitLab Everything's wiki editor (`src/wiki/editor
 - **Highlighting** (`ArchKnowledge`): Arch keywords at line start (meeting notes only), `@mentions` (red wavy for users GitLab doesn't know), `#refs` (struck through when a finished action, red when unknown), `due:` tokens (red when unreadable).
 - **Checks** run 400 ms after typing and show in the gutter, as underlines and in the Checks tab: heading jumps, duplicate headings, missing space after `#`, links/images without target or text, `javascript:` links, `<script>`, table rows with the wrong cell count, unclosed code blocks; plus the mode's own checks (§8.4, §8.8).
 - **Views:** Write, Split (preview scrolls with the source and back, "Scroll together"), Preview, Changes (line diff, unchanged runs collapsed with 3 lines of context). View, side panel, wrap, line numbers and scroll sync are remembered per browser.
-- **Rendering** (`markdown.ts`): a GitLab Flavored Markdown subset: headings, emphasis, strikethrough, highlight, inline and fenced code, tables with alignment, nested and task lists, quotes, GitLab alerts (`> [!NOTE]` …), `<details>`, `[[_TOC_]]`, footnotes, reference links, autolinks, images (http(s) and `data:image` only), `#123` (links to loaded items), `!12`, `@user`, a small set of inline tags. Mermaid and math are shown as code (GitLab renders them). Every top-level block carries `data-line` for scroll sync and task toggles. `MarkdownView` passes the HTML through DOMPurify before it reaches the DOM.
+- **Rendering** (`markdown.ts`): a GitLab Flavored Markdown subset: headings, emphasis, strikethrough, highlight, inline and fenced code, tables with alignment, nested and task lists, quotes, GitLab alerts (`> [!NOTE]` …), `<details>`, `[[_TOC_]]`, footnotes, reference links, autolinks, images (http(s) and `data:image` only), `#123` (links to loaded items), `!12`, `@user`, a small set of inline tags. Math is shown as code (GitLab renders it). Mermaid blocks are drawn (below). Every top-level block carries `data-line` for scroll sync and task toggles. `MarkdownView` passes the HTML through DOMPurify before it reaches the DOM.
+- **Mermaid diagrams** (`diagrams.ts`): a ` ```mermaid ` block is drawn as a diagram wherever Markdown is shown: descriptions, previews, quick look, standards, comments. The renderer emits the block with its source as the fallback; `MarkdownView` then draws it. Mermaid (large) is loaded only when the first diagram appears. It runs with `securityLevel: 'strict'` (no clicks, no HTML in labels) and plain SVG labels, and its SVG goes through DOMPurify (SVG profile, no `foreignObject`, links or scripts). The theme follows the system's light or dark mode. Drawn diagrams are cached by theme and source, so the live preview stays fast; while a diagram's source is broken, the last good drawing stays, dimmed, with Mermaid's message ("Can't draw this diagram: …"), or the source is shown if there was none. **Code** in the block's header shows the source, **Copy** copies it.
 - **Drafts** (`drafts.ts`): unsaved text per document, written 400 ms after a change; dropped on save or discard. A `beforeunload` warning protects unsaved description edits.
 
 ## 9. Settings & browser storage
@@ -760,6 +762,7 @@ Covered:
 - `meeting.e2e.ts`: capture with attendee chips, the Arch toolbar, `@` completion, card preview, Items tab, status bar and `Ctrl/⌘+S`, then the meeting in Meetings and the issues in "GitLab"; an unknown `@user` (highlight, Checks tab, panel badge, partial save with the failure reported); notes from Prepare (series hint, Changes against the agenda, ticking an agenda item in the preview turns it into DONE and closes the item); the draft surviving a reload, and Cancel discarding it.
 - `items.e2e.ts`: quick look task tick (saved, markers kept); ↑/↓, Enter, ←/→ and Esc; `E` opening the description editor without typing the key, `#` completion, save with markers and history; the edit conflict (Compare, Load their version; Save mine anyway); a comment that pushes the follow-up and closes the action; nudge; deep links and an unknown number.
 - `quickadd.e2e.ts`: `/` focuses Quick add; `@` and `#` suggestions; an action added with owner and date; an unknown `@user` flagged; `DONE #7` closes the item. `items.e2e.ts` also checks that the nudge message is the editor (focus, `#` suggestion, text in the posted comment).
+- `diagrams.e2e.ts`: the demo flowchart in #9 is drawn, with **Code**/**Diagram** to switch to the source and back; a flowchart inserted from `/` is drawn in the editor's preview, and a broken one shows Mermaid's message.
 - `standards.e2e.ts`: a major change with a rule from `/`, the version shown, the body and whole-file diffs, the merge request in "GitLab"; refusal without a changelog note; the banner for another open proposal; a new standard's draft kept when leaving.
 
 Selectors are the ids and `data-*` attributes the screens already have (`#capture`, `#cap-editor`, `#item-screen[data-iid]`, `#desc-save`, `#std-submit`, `[data-view]`, `[data-tab]`, …): keep them stable, or update the tests with them.
@@ -796,7 +799,7 @@ Not covered yet: a real GitLab instance; Firefox and Safari; narrow windows and 
 |---|---|---|
 | L1 | Closed actions and adoption issues older than 90 days are not loaded | By design for speed. Cycles of old versions may look incomplete. A history/search view would need a separate paged query |
 | L2 | Single assignee only | §11.5 |
-| L3 | ~~Descriptions are plain text~~ | Fixed in v0.4: rendered Markdown (§8.9). The renderer is a subset: Mermaid and math are shown as code |
+| L3 | ~~Descriptions are plain text~~ | Fixed in v0.4: rendered Markdown (§8.9). The renderer is a subset: math is shown as code. Mermaid is drawn since v0.4.3 |
 | L4 | Editing a saved meeting's notes doesn't create items | The notes can be edited full screen since v0.4, but new `ACTION:` lines there are just text; new items must be added via Quick add, which isn't linked to the meeting |
 | L5 | Quick-add items have no meeting link | Could offer "attach to meeting" |
 | L6 | No polling or live updates | Manual ↻. The Waiting view can be stale if people close issues in GitLab |
@@ -844,7 +847,7 @@ Each entry: **goal**, then a sketch of the approach. Effort: S = hours, M = a da
 
 ### P3: platform & scale
 
-12. ~~**Markdown rendering**~~: done in v0.4 with the ported renderer (§8.9). Possible follow-up: GitLab Everything's "Portal / GitLab" renderer switch using `POST /api/v4/markdown`, for Mermaid, math and exact GitLab output.
+12. ~~**Markdown rendering**~~: done in v0.4 with the ported renderer (§8.9). Possible follow-up: GitLab Everything's "Portal / GitLab" renderer switch using `POST /api/v4/markdown`, for math and exact GitLab output (Mermaid is drawn in Arch since v0.4.3).
 13. **Multi-assignee (M)** for Premium instances: model `assignees: GlUser[]`; Waiting groups by each assignee (L2).
 14. **Background refresh (S).** Refetch open items every N minutes while visible (`document.visibilityState`), and on window focus (L6).
 15. **History & search (M).** A paged search across all closed items, using GitLab `search` or `issues?search=` (L1).
@@ -880,6 +883,7 @@ Each entry: **goal**, then a sketch of the approach. Effort: S = hours, M = a da
 
 | Version | Date | Changes |
 |---|---|---|
+| v0.4.3 | 2026-12-03 | Mermaid diagrams are drawn in the page (descriptions, previews, quick look, standards, comments), in light and dark; Mermaid loads on first use. The demo item #9 has a flowchart. Browser tests (21). |
 | v0.4.2 | 2026-12-03 | Quick add is a one-line editor with the meeting-notes suggestions and highlighting, and flags unknown people. The nudge message uses the compact editor. Rule for which fields use the editor (§8.9). Popovers stay open when an editor suggestion is picked. Browser tests for both (19). |
 | v0.4.1 | 2026-11-27 | Browser tests with Playwright in demo mode (`npm run test:e2e`, `e2e/`): meeting notes, quick look and item full screen, standard editor; fixed date and timezone, page-error guard. GitLab CI/CD pipeline (`.gitlab-ci.yml`) running unit tests, the CI sync build and the browser tests. `@playwright/test` pinned to the version of the CI image. |
 | v0.4 | 2026-11-26 | Full-screen editing everywhere, built on GitLab Everything's CodeMirror editor (ported into `src/editor/`): meeting notes (toolbar with Arch lines, attendee chips, card preview, Items/Outline/Checks/Keys panel, Changes against the agenda), item page `#/item/<iid>` (description editor with conflict-safe save and drafts, comment composer with push/close options, rail with follow-up, links and history), standard editor (Change/Details/Outline/Checks panel, merge request preview, whole-file diff, other-proposal banner). The drawer became a read-only quick look (task ticks save at once; ↑/↓, Enter, E, C). `@` completions use project members; Markdown is rendered and sanitised with DOMPurify. Fake GitLab writes system notes; demo database v3 with comments. New storage keys `arch.drafts.v1`, `arch.editor-prefs.v1`. |

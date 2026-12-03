@@ -27,6 +27,14 @@ describe('markdown renderer (ported from GitLab Everything)', () => {
     expect(r.headings).toEqual([{ level: 1, text: 'Title', id: 'title', line: 0 }]);
   });
 
+  it('marks Mermaid blocks for drawing and keeps their source, escaped, as the fallback', () => {
+    const r = mdRender('```mermaid\ngraph LR\n  A[<b>x</b>] --> B\n```');
+    expect(r.html).toContain('class="code diagram" data-diagram="mermaid" data-line="0"');
+    expect(r.html).toContain('<div class="diagram-out"></div>');
+    expect(r.html).toContain('A[&lt;b&gt;x&lt;/b&gt;] --&gt; B');
+    expect(mdRender('```js\nx\n```').html).not.toContain('data-diagram');
+  });
+
   it('escapes HTML and drops hidden markers', () => {
     const r = mdRender('<script>alert(1)</script>\n<!-- fu:meeting=3 -->\nok');
     expect(r.html).not.toContain('<script>');
