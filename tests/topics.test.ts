@@ -31,11 +31,11 @@ describe('topics.yml', () => {
   it('reads the demo file', () => {
     const cfg = parseTopicsYaml(DEMO_TOPICS_YML);
     expect(cfg.problems).toEqual([]);
-    expect(cfg.topics.map((t) => t.id)).toEqual(['architecture', 'rest', 'java', 'react', 'devops', 'sre', 'ai', 'test', 'vulnerabilities']);
+    expect(cfg.topics.map((t) => t.id)).toEqual(['architecture', 'rest', 'java', 'react', 'devops', 'sre', 'ai', 'test', 'vulnerabilities', 'updates']);
     expect(cfg.topics.find((t) => t.id === 'vulnerabilities')).toMatchObject({ kind: 'cross-cutting', sme: 'daniel.frei', categories: ['security'] });
     expect(cfg.topics.find((t) => t.id === 'java')).toMatchObject({ round: 'Java round', every: 14, deputy: 'priya.nair' });
     expect(cfg.teams.map((t) => [t.name, t.group])).toContainEqual(['Cards', 'platform/crew-cards']);
-    expect(myTopics(cfg, 'marco').map((t) => t.id)).toEqual(['architecture', 'rest']);
+    expect(myTopics(cfg, 'marco').map((t) => t.id)).toEqual(['architecture', 'rest', 'updates']);
   });
 
   it('reports what it cannot use, and keeps the rest', () => {
@@ -94,7 +94,7 @@ describe('topics against the demo data', () => {
     expect(cards.items.map((i) => i.title).sort()).toEqual(['Cards: Migrate services to Java 21', 'Cards: Upgrade jackson-databind to the patched release']);
     // Onboarding's adoption of the API error format (REST's category) is overdue.
     expect(matrixCell(items, team('Onboarding'), topic('rest'), cats, today).items.some((i) => i.adoption?.std === 'api-error-format')).toBe(true);
-    expect(matrixCell(items, team('Payments'), topic('java'), cats, today).state).toBe('clear');
+    expect(matrixCell(items, team('Payments'), topic('react'), cats, today).state).toBe('clear');
     expect(matrixCell(items, team('Data'), topic('react'), cats, today).state).toBe('none');
 
     const camp = items.find((i) => i.kind === 'campaign' && i.title.startsWith('Upgrade jackson'))!;

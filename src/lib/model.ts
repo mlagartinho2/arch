@@ -1,3 +1,4 @@
+import { parseCheck, parseExceptions, type Tech } from './components';
 import type { GlIssue, GlUser } from './gitlab';
 import { updateNote, type UpdateDraft, type UpdateOp } from './parser';
 import { addDays } from './dates';
@@ -60,7 +61,16 @@ export interface Item {
   /** An action created from a "STANDARD:" line: a standard still to be written */
   newStandard?: boolean;
   /** Set on a team's issue in a campaign (an action labelled fu::campaign-team) */
-  campaign?: { iid: number; team: string; outcome?: 'not-affected' };
+  campaign?: {
+    iid: number;
+    team: string;
+    outcome?: 'not-affected';
+    /** Update campaigns: the team's components (project paths) and approved exceptions (name → until) */
+    components?: string[];
+    exceptions?: Record<string, string>;
+  };
+  /** Update campaigns (on the campaign issue): what the code has to meet */
+  check?: { tech: Tech; minimum: string };
 }
 
 // ---------- hidden markers stored in issue descriptions ----------
@@ -165,12 +175,20 @@ export function toItem(i: GlIssue): Item | null {
     }
   }
   if (kind === 'action' && getMarker(desc, 'newstandard')) item.newStandard = true;
+  if (kind === 'campaign') {
+    const check = parseCheck(getMarker(desc, 'check'));
+    if (check) item.check = check;
+  }
   if (i.labels.includes(LABELS.campaignTeam)) {
     const c = Number(getMarker(desc, 'campaign'));
     const team = getMarker(desc, 'team');
     if (c && team) {
       item.campaign = { iid: c, team: decodeURIComponent(team) };
       if (getMarker(desc, 'outcome') === 'not-affected') item.campaign.outcome = 'not-affected';
+      const comps = getMarker(desc, 'components');
+      if (comps) item.campaign.components = decodeURIComponent(comps).split(',').filter(Boolean);
+      const ex = parseExceptions(getMarker(desc, 'exceptions'));
+      if (Object.keys(ex).length) item.campaign.exceptions = ex;
     }
   }
   return item;

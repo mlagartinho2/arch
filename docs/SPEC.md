@@ -1,7 +1,7 @@
 # Arch: Product & Technical Specification
 
 > Audience: engineers and AI coding agents extending this codebase.
-> Status: v0.5 (2026-12-03: decentral and cross-cutting topics, team × topic matrix, campaigns; v0.4.3: Mermaid diagrams are drawn in the page; v0.4.2: Quick add and the nudge message use the editor; v0.4.1: browser tests with Playwright; v0.4: full-screen editors built on GitLab Everything's Markdown editor, read-only quick look; see §15 Changelog). This document describes **what exists today**. §12 lists known gaps and §13 a prioritized enhancement backlog.
+> Status: v0.6 (2026-12-04: component updates: version grid and update campaigns checked against the code; v0.5: decentral and cross-cutting topics, team × topic matrix, campaigns; v0.4.3: Mermaid diagrams are drawn in the page; v0.4.2: Quick add and the nudge message use the editor; v0.4.1: browser tests with Playwright; v0.4: full-screen editors built on GitLab Everything's Markdown editor, read-only quick look; see §15 Changelog). This document describes **what exists today**. §12 lists known gaps and §13 a prioritized enhancement backlog.
 > Keep this file current: any change to behaviour, data contracts or architecture must update the matching section in the same change.
 
 ---
@@ -114,6 +114,7 @@ TypeScript is `strict` with `noUnusedLocals` and `noUnusedParameters`. There is 
 | `src/editor/MarkdownEditor.tsx` | React wrapper around one CodeMirror view |
 | `src/editor/LineEditor.tsx` | One-line editor for Quick add: Arch suggestions and highlighting, Enter submits |
 | `src/lib/topics.ts` | topics.yml (`parseTopicsYaml`), topic labels, the team × topic matrix (`matrixCell`), campaigns (`campaignView`, issue texts), rounds |
+| `src/lib/components.ts` | Component updates: version comparison, status against a baseline, reading pom.xml and build.gradle(.kts), the baseline in topics.yml, campaign targets and exceptions |
 | `src/components/Topics.tsx` | Portfolio, topic page, team matrix, campaign page, new campaign, the item's Topics field |
 | `src/editor/diagrams.ts` | Draws ` ```mermaid ` blocks in `MarkdownView` (Mermaid loaded on first use, sanitised SVG, cache) |
 | `src/editor/parts.tsx` | Shared editor UI: preferences, toolbar and menus, side-panel tabs, diff view, `MarkdownView` (sanitised), scroll sync, save shortcut, banner |
@@ -174,6 +175,9 @@ The format is `<!-- fu:<key>=<value> -->`, each on its own line. The value must 
 | `outcome` | `not-affected` | closed team issues of a campaign | The campaign didn't concern the team; closed without it = fixed |
 | `severity` | `critical` … `low` | campaign issues | Severity (also a label) |
 | `link` | URI-encoded URL | campaign issues | Reference link (advisory, ADR, announcement); also shown as `**Reference:**` in the text |
+| `check` | `<java\|spring-boot\|tomcat>:<minimum>`, e.g. `spring-boot:3.5` | update campaign issues | What every component has to meet (§8.11) |
+| `components` | URI-encoded, comma-separated project paths | team issues of an update campaign | The team's components in the campaign |
+| `exceptions` | URI-encoded `path@YYYY-MM-DD,…` | team issues of an update campaign | Components allowed to stay below the target until the date |
 
 Items created from a meeting also get a human-readable first line, `From meeting #N`, and a GitLab issue link (`POST /issues/:iid/links`, `link_type: relates_to`; failures are silently ignored).
 
@@ -688,6 +692,29 @@ teams:
 - **Remind** (`Service.remind`) posts a comment mentioning the assignee and, unlike Nudge, keeps the due date: a deadline stays a deadline.
 - Item full screen: a **Topics** field (lead + related, saved as labels) and, on campaign issues, a link to the campaign. Quick look shows both read-only.
 
+### 8.11 Component updates (`lib/components.ts`, `Topics.tsx`)
+
+A topic with a **`baseline`** in topics.yml (in the demo: *Component updates*, cross-cutting) tracks the Java, Spring Boot and Tomcat version of every component. A component is a project in a team's GitLab group (§8.10).
+
+```yaml
+  - id: updates
+    name: Component updates
+    kind: cross-cutting
+    sme: marco
+    standard: supported-versions     # optional: the standard that explains it
+    baseline:
+      java: { minimum: "21", latest: "25", allowed: [{ version: "17", until: 2027-03-31 }] }
+      spring-boot: { minimum: "3.5", latest: "4.0", note: latest patch within 60 days }
+      tomcat: { minimum: "10.1", latest: "11.0", note: standalone (WAR) only }
+```
+
+- topics.yml is read with YAML's failsafe schema, so every value is text: `3.10` stays 3.10.
+- **Reading** (`Service.scanComponents`): for every project of every team group (`GET /groups/:path/projects`), `pom.xml`, else `build.gradle.kts`, else `build.gradle`, on the default branch (`GET …/repository/files/:path/raw`); a project with only `package.json` is a Node component; at most 6 at a time. `parsePom`: Spring Boot from the `spring-boot-starter-parent` / `spring-boot-dependencies` parent, an imported `spring-boot-dependencies` BOM or `spring-boot.version`; Java from `java.version`, `maven.compiler.release/target/source` (`1.8` → 8); Tomcat from `tomcat.version` or an `org.apache.tomcat*` dependency; `${…}` resolved from `<properties>`; `<packaging>war`. `parseGradle`: the `org.springframework.boot` plugin, the Java toolchain / `sourceCompatibility` / `jvmToolchain`, `tomcat.version`, the `war` plugin. Root build file only. The reading is kept in the browser (`arch.components.v1`, by GitLab URL) and done again when a page needs it and the last one is older than 12 hours, or on **Read again**. Arch is browser-only, so there is no nightly reading.
+- **Status** of a version (`versionStatus`): *current* (≥ `latest`), *behind, allowed* (≥ `minimum`), *exception* (an `allowed` line until its date), *below baseline*, *unknown*; *n/a* where it doesn't apply: no Java build, Spring Boot not used, Tomcat in a JAR (embedded, follows Spring Boot). A component's status is its worst.
+- **Topic page**: the baseline (with *Propose a change*: topics.yml in GitLab), counts (current of the Java components, behind, below the baseline in N teams), its open update campaigns, and the **grid**: component (link to its build file), team, one column per technology, status; filters by team, technology and status (with a technology, the status is that technology's); select components → **Start campaign for these N** with a target (default: the technology filtered by, else the first one a selected component is below).
+- **Update campaign** (`#/topics/<id>/new-campaign?check=<tech>:<min>&components=<paths>`): as §8.10, but only the teams of the chosen components, each team issue lists only its components and says how it is checked; the campaign issue carries `check`, team issues `components`.
+- **Following the code** (`Service.syncUpdateCampaigns`, after every reading): a team issue whose components all meet the target (or have an exception that hasn't expired) is closed with a comment; a closed one where a component doesn't is reopened with a comment ("Reopened by Arch: x is on Tomcat 9.0.90 (needs Tomcat 10.1 or later)"). Issues marked not affected are left alone; a component that wasn't read decides nothing. The campaign page lists each component with its version and *Verified* / *Below target* / *Exception until* / *Not read*, and **Approve exception…** (date and reason, `Service.approveException`, a comment on the team issue).
+
 ## 9. Settings & browser storage
 
 | localStorage key | Content |
@@ -696,6 +723,7 @@ teams:
 | `arch.capture-draft.v1` | In-progress meeting notes: `{ title, date, attendees, notes, base?, at? }` (`base` = the agenda it started from) |
 | `arch.drafts.v1` | Editor drafts by key: `desc:<pid>:<iid>`, `desc:<pid>:<iid>:mine`, `comment:<pid>:<iid>`, `std:<id>`, `std:new` → `{ content, base, at, extra? }` |
 | `arch.editor-prefs.v1` | `{ view, side, wrap, lineNumbers, syncScroll }` |
+| `arch.components.v1` | The last reading of the components (§8.11), by GitLab URL: `{ at, components, errors }` |
 | `arch.demo-db.v4` | Fake GitLab database (demo mode only). v4 adds topics.yml, team groups and their projects, topic labels, two campaigns and a Java round; older databases are ignored |
 
 **Legacy migration:** `migrateLegacyStorage()` runs in `main.tsx` before the first render. For each old `loose-ends.*` key it copies the value to the matching `arch.*` key, unless the new key already exists, and then removes the old key.
@@ -806,6 +834,7 @@ Covered:
 - `items.e2e.ts`: quick look task tick (saved, markers kept); ↑/↓, Enter, ←/→ and Esc; `E` opening the description editor without typing the key, `#` completion, save with markers and history; the edit conflict (Compare, Load their version; Save mine anyway); a comment that pushes the follow-up and closes the action; nudge; deep links and an unknown number.
 - `quickadd.e2e.ts`: `/` focuses Quick add; `@` and `#` suggestions; an action added with owner and date; an unknown `@user` flagged; `DONE #7` closes the item. `items.e2e.ts` also checks that the nudge message is the editor (focus, `#` suggestion, text in the posted comment).
 - `diagrams.e2e.ts`: the demo flowchart in #9 is drawn, with **Code**/**Diagram** to switch to the source and back; a flowchart inserted from `/` is drawn in the editor's preview, and a broken one shows Mermaid's message.
+- `updates.e2e.ts`: the version grid (12 components, statuses, filters); selected components start an update campaign (title, teams, one team issue per team with only its components, markers); Read again closes and reopens team issues as the code changes; an approved exception counts.
 - `topics.e2e.ts`: portfolio (My topics by default, all topics, the nav); a topic page; the matrix (a late cell's items, Remind mentions the contact and keeps the date); a campaign (not affected needs a reason, fixed; the counts); a new campaign (issues per chosen team, contact, components, labels); changing an item's topics.
 - `standards.e2e.ts`: a major change with a rule from `/`, the version shown, the body and whole-file diffs, the merge request in "GitLab"; refusal without a changelog note; the banner for another open proposal; a new standard's draft kept when leaving.
 
@@ -914,6 +943,9 @@ Each entry: **goal**, then a sketch of the approach. Effort: S = hours, M = a da
 | Campaign / initiative | One issue per concerned team, tracked together; "initiative" on decentral topics, "campaign" on cross-cutting ones. Same thing in GitLab |
 | Round | A topic's recurring meeting, matched by title |
 | Remind | A GitLab comment that @-mentions the assignee, without moving the date |
+| Component | A project in a team's GitLab group; for updates, its root pom.xml or build.gradle |
+| Baseline | The supported versions of Java, Spring Boot and Tomcat, per topic in topics.yml |
+| Update campaign | A campaign with a target (`check`) that Arch checks against each component's build file |
 | Follow-up date | The GitLab `due_date` of an action: when Marco should next check on it, not necessarily the assignee's deadline |
 | Waiting on others | An open action or adoption issue assigned to someone other than the current user |
 | Nudge | A GitLab comment that @-mentions the assignee, plus pushing the follow-up date out |
@@ -932,6 +964,7 @@ Each entry: **goal**, then a sketch of the approach. Effort: S = hours, M = a da
 
 | Version | Date | Changes |
 |---|---|---|
+| v0.6 | 2026-12-04 | Component updates (§8.11): baseline in topics.yml; versions read from pom.xml / build.gradle of every team project; version grid with filters; update campaigns from selected components, checked against the code (team issues close and reopen themselves), exceptions with a date. topics.yml read as text (failsafe). Demo: build files and a Tomcat 9 campaign. Unit tests (95) and browser tests (28). |
 | v0.5 | 2026-12-03 | Topics (§8.10): topics.yml with SMEs, teams (one GitLab group each) and contacts; lead and related topics on items; portfolio, topic pages, My topics; team × topic matrix; campaigns and initiatives with one issue per team, components from the team's group, Fixed / Not affected, reminders. Items from a topic's round get the topic. Teams from topics.yml replace the ones in Settings. Demo data v4. Unit tests (88) and browser tests (26). |
 | v0.4.3 | 2026-12-03 | Mermaid diagrams are drawn in the page (descriptions, previews, quick look, standards, comments), in light and dark; Mermaid loads on first use. The demo item #9 has a flowchart. Browser tests (21). |
 | v0.4.2 | 2026-12-03 | Quick add is a one-line editor with the meeting-notes suggestions and highlighting, and flags unknown people. The nudge message uses the compact editor. Rule for which fields use the editor (§8.9). Popovers stay open when an editor suggestion is picked. Browser tests for both (19). |

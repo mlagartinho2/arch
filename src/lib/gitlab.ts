@@ -97,7 +97,7 @@ export class GitLab {
   private userCache = new Map<string, GlUser | null>();
 
   constructor(
-    private baseUrl: string,
+    public baseUrl: string,
     private token: string,
     private fetchFn: FetchFn = (i, init) => fetch(i, init),
   ) {

@@ -149,6 +149,23 @@ teams:
 - Items get a lead topic and related topics (item full screen → Topics). Items captured in a topic's round (a meeting titled like its `round`) get the topic automatically.
 - When `topics.yml` lists teams, they replace the teams in Settings.
 
+### Component updates
+
+Give a topic a `baseline` and its page shows the Java, Spring Boot and Tomcat version of every component (each project in the teams' groups, read from `pom.xml` or `build.gradle` on the default branch) against it:
+
+```yaml
+  - id: updates
+    name: Component updates
+    kind: cross-cutting
+    sme: marco
+    baseline:
+      java: { minimum: "21", latest: "25", allowed: [{ version: "17", until: 2027-03-31 }] }
+      spring-boot: { minimum: "3.5", latest: "4.0" }
+      tomcat: { minimum: "10.1", latest: "11.0" }
+```
+
+Filter the grid, select components and **Start campaign**: each team gets an issue listing its components. Arch reads the build files again when you open the page (if the last reading is older than 12 hours) or click **Read again**, closes a team's issue when all its components meet the target, and reopens it while one doesn't. The campaign's lead can approve an exception until a date.
+
 ## Views
 
 - **Focus**: what's overdue, due today and due in the next 7 days, plus counters.
@@ -172,6 +189,7 @@ src/lib/standardsService.ts   catalog, merge requests, wiki publishing, adoption
 scripts/sync-standards-wiki.ts   the optional CI wiki sync (npm run build:sync)
 src/lib/prep.ts      meeting preparation: series, attendees, agenda
 src/lib/topics.ts    topics.yml, topic labels, team × topic matrix, campaigns
+src/lib/components.ts  component updates: build files, versions, baseline
 src/lib/demo.ts      in-memory fake GitLab (demo mode + tests)
 src/editor/          the Markdown editor (CodeMirror 6), renderer, checks and completions, ported from GitLab Everything
 src/components/      React views (no UI library)

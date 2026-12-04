@@ -3,6 +3,7 @@ import type { FetchFn, GlIssue, GlNote, GlUser } from './gitlab';
 import { addDays, todayIso } from './dates';
 import { LABEL_DEFS, LABELS, adoptionDescription, adoptionTitle, setMarker } from './model';
 import { campaignDescription, teamIssueDescription, type Severity } from './topics';
+import type { Tech } from './components';
 
 /** Demo flowchart: shows that Mermaid blocks are drawn in Arch, as in GitLab. */
 const GATEWAY_FLOW = [
@@ -106,24 +107,63 @@ topics:
   - { id: ai, name: AI, kind: decentral, sme: priya.nair }
   - { id: test, name: Test management, kind: decentral, sme: elena.meier }
   - { id: vulnerabilities, name: Vulnerabilities, kind: cross-cutting, sme: daniel.frei, categories: [security] }
+  - id: updates
+    name: Component updates
+    kind: cross-cutting
+    sme: marco
+    description: Java, Spring Boot and Tomcat versions of every component, against the supported versions.
+    baseline:
+      java: { minimum: "21", latest: "25", allowed: [{ version: "17", until: 2027-03-31 }] }
+      spring-boot: { minimum: "3.5", latest: "4.0", note: latest patch within 60 days }
+      tomcat: { minimum: "10.1", latest: "11.0", note: standalone (WAR) only; embedded follows Spring Boot }
 
 teams:
   - name: Payments
     group: platform/crew-payments
-    contacts: { rest: priya.nair, java: priya.nair, react: anna.keller, devops: priya.nair, sre: priya.nair, vulnerabilities: priya.nair }
+    contacts: { rest: priya.nair, java: priya.nair, react: anna.keller, devops: priya.nair, sre: priya.nair, vulnerabilities: priya.nair, updates: priya.nair }
   - name: Onboarding
     group: platform/crew-onboarding
-    contacts: { rest: jonas.weber, java: jonas.weber, react: jonas.weber, devops: jonas.weber, vulnerabilities: jonas.weber }
+    contacts: { rest: jonas.weber, java: jonas.weber, react: jonas.weber, devops: jonas.weber, vulnerabilities: jonas.weber, updates: jonas.weber }
   - name: Data
     group: platform/crew-data
-    contacts: { rest: sofia.ricci, java: sofia.ricci, devops: sofia.ricci, sre: sofia.ricci, ai: sofia.ricci, vulnerabilities: sofia.ricci }
+    contacts: { rest: sofia.ricci, java: sofia.ricci, devops: sofia.ricci, sre: sofia.ricci, ai: sofia.ricci, vulnerabilities: sofia.ricci, updates: sofia.ricci }
   - name: Cards
     group: platform/crew-cards
-    contacts: { rest: anna.keller, java: anna.keller, react: anna.keller, test: elena.meier, vulnerabilities: anna.keller }
+    contacts: { rest: anna.keller, java: anna.keller, react: anna.keller, test: elena.meier, vulnerabilities: anna.keller, updates: anna.keller }
   - name: Lending
     group: platform/crew-lending
-    contacts: { rest: tom.schmid, java: tom.schmid, devops: tom.schmid, vulnerabilities: tom.schmid }
+    contacts: { rest: tom.schmid, java: tom.schmid, devops: tom.schmid, vulnerabilities: tom.schmid, updates: tom.schmid }
 `;
+
+const pom = (o: { boot?: string; java: string; war?: boolean; tomcat?: string }) => `<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+${o.boot ? `  <parent>\n    <groupId>org.springframework.boot</groupId>\n    <artifactId>spring-boot-starter-parent</artifactId>\n    <version>${o.boot}</version>\n  </parent>\n` : ''}  <artifactId>service</artifactId>
+${o.war ? '  <packaging>war</packaging>\n' : ''}  <properties>
+    <java.version>${o.java}</java.version>
+${o.tomcat ? `    <tomcat.version>${o.tomcat}</tomcat.version>\n` : ''}  </properties>
+</project>
+`;
+const gradle = (o: { boot: string; java: string; kts?: boolean }) =>
+  o.kts
+    ? `plugins {\n  java\n  id("org.springframework.boot") version "${o.boot}"\n}\n\njava {\n  toolchain { languageVersion = JavaLanguageVersion.of(${o.java}) }\n}\n`
+    : `plugins {\n  id 'java'\n  id 'org.springframework.boot' version '${o.boot}'\n}\n\njava {\n  sourceCompatibility = '${o.java}'\n}\n`;
+
+/** Build files of the teams' components, by project name. */
+const BUILD_FILES: Record<string, [file: string, content: string]> = {
+  'payments-api': ['pom.xml', pom({ boot: '3.5.3', java: '21' })],
+  'payment-callbacks': ['build.gradle.kts', gradle({ boot: '3.3.5', java: '17', kts: true })],
+  ledger: ['pom.xml', pom({ java: '17', war: true, tomcat: '9.0.85' })],
+  'onboarding-web': ['package.json', '{ "name": "onboarding-web", "dependencies": { "react": "^19.0.0" } }\n'],
+  'kyc-service': ['build.gradle', gradle({ boot: '4.0.1', java: '25' })],
+  'data-pipeline': ['pom.xml', pom({ boot: '3.4.1', java: '21' })],
+  'reporting-api': ['build.gradle', gradle({ boot: '3.5.7', java: '21' })],
+  'cards-api': ['pom.xml', pom({ boot: '4.0.0', java: '25' })],
+  'cards-statements': ['pom.xml', pom({ boot: '3.2.4', java: '17' })],
+  'cards-limits': ['build.gradle.kts', gradle({ boot: '3.5.0', java: '21', kts: true })],
+  'lending-api': ['pom.xml', pom({ boot: '3.3.2', java: '21' })],
+  'loan-calculator': ['pom.xml', pom({ java: '21', war: true, tomcat: '10.1.30' })],
+};
 
 /** Each team's components: the projects in its group. */
 const TEAM_PROJECTS: Record<string, string[]> = {
@@ -286,6 +326,10 @@ export function seedDb(today = todayIso(), opts: { labels?: boolean } = { labels
   };
   const docs = seedStandards(db, today);
   db.files[`${STD}:main:topics.yml`] = DEMO_TOPICS_YML;
+  for (const p of db.projects) {
+    const f = BUILD_FILES[p.path_with_namespace.split('/').pop()!];
+    if (f) db.files[`${p.id}:main:${f[0]}`] = f[1];
+  }
 
   const m1 = mk({
     title: 'Architecture Board (' + addDays(today, -6) + ')',
@@ -370,7 +414,8 @@ export function seedDb(today = todayIso(), opts: { labels?: boolean } = { labels
     severity?: string;
     link?: string;
     text: string;
-    teams: [team: string, group: string, contact: string, state: 'open' | 'fixed' | 'not-affected', due?: number][];
+    teams: [team: string, group: string, contact: string, state: 'open' | 'fixed' | 'not-affected', due?: number, components?: string[]][];
+    check?: { tech: Tech; minimum: string };
   }) => {
     const labels = [`topic::${o.lead}`, ...o.related.map((r) => `topic:${r}`), ...(o.severity ? [`severity::${o.severity}`] : [])];
     const parent = mk({
@@ -379,10 +424,13 @@ export function seedDb(today = todayIso(), opts: { labels?: boolean } = { labels
       assignee: o.who,
       due: o.due,
       ago: o.ago,
-      desc: campaignDescription({ text: o.text, severity: o.severity as Severity | undefined, link: o.link }),
+      desc: (() => {
+        const d = campaignDescription({ text: o.text, severity: o.severity as Severity | undefined, link: o.link });
+        return o.check ? setMarker(d, 'check', `${o.check.tech}:${o.check.minimum}`) : d;
+      })(),
     });
     const list: string[] = [];
-    for (const [team, group, contact, state, due] of o.teams) {
+    for (const [team, group, contact, state, due, comps] of o.teams) {
       const it = mk({
         title: `${team}: ${o.title}`,
         labels: [LABELS.campaignTeam, ...labels],
@@ -396,8 +444,10 @@ export function seedDb(today = todayIso(), opts: { labels?: boolean } = { labels
           team,
           contact,
           due: addDays(today, due ?? o.due),
-          components: TEAM_PROJECTS[group],
+          components: comps ?? TEAM_PROJECTS[group],
           link: o.link,
+          check: o.check,
+          paths: comps?.map((c) => `${group}/${c}`),
         }),
       });
       if (state === 'not-affected') it.description = setMarker(it.description ?? '', 'outcome', 'not-affected');
@@ -437,6 +487,20 @@ export function seedDb(today = todayIso(), opts: { labels?: boolean } = { labels
       ['Data', 'platform/crew-data', 'sofia.ricci', 'open'],
       ['Cards', 'platform/crew-cards', 'anna.keller', 'open', -4],
       ['Lending', 'platform/crew-lending', 'tom.schmid', 'open'],
+    ],
+  });
+  campaign({
+    title: 'Move WAR apps off Tomcat 9',
+    lead: 'updates',
+    related: ['java', 'devops'],
+    who: 'marco',
+    due: 85,
+    ago: 9,
+    check: { tech: 'tomcat', minimum: '10.1' },
+    text: '## Why\n\nTomcat 9 is out of support for our platform.\n\n## What to do\n\n- [ ] Move standalone (WAR) deployments to Tomcat 10.1 or later (Jakarta EE namespaces)',
+    teams: [
+      ['Payments', 'platform/crew-payments', 'priya.nair', 'open', undefined, ['ledger']],
+      ['Lending', 'platform/crew-lending', 'tom.schmid', 'fixed', undefined, ['loan-calculator']],
     ],
   });
   db.seq = 2000;

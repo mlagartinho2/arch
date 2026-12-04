@@ -25,6 +25,20 @@ import {
   type TeamIssueState,
   type Topic,
 } from '../lib/topics';
+import {
+  STATUS_LABEL,
+  TECHS,
+  TECH_LABEL,
+  checkLabel,
+  componentStatus,
+  meets,
+  parseCheck,
+  versionStatus,
+  type Component,
+  type ComponentScan,
+  type Tech,
+  type VersionStatus,
+} from '../lib/components';
 import { mdRender } from '../editor/markdown';
 import { MarkdownEditor, type EditorHandle } from '../editor/MarkdownEditor';
 import { FormatTools, MarkdownView, Popover } from '../editor/parts';
@@ -129,7 +143,8 @@ const STATE_LABEL: Record<TeamIssueState, string> = { fixed: 'Fixed', 'not-affec
 export function TopicsScreen() {
   const hash = useHash();
   const { svc } = useApp();
-  const parts = hash.replace(/^#\/topics\/?/, '').split('/').filter(Boolean);
+  const [path, query = ''] = hash.replace(/^#\/topics\/?/, '').split('?');
+  const parts = path.split('/').filter(Boolean);
   const topic = parts[0] ? svc.topics.topics.find((t) => t.id === parts[0]) : undefined;
   if (parts[0] && !topic) {
     return (
@@ -138,7 +153,7 @@ export function TopicsScreen() {
       </Empty>
     );
   }
-  if (topic && parts[1] === 'new-campaign') return <NewCampaign key={topic.id} topic={topic} />;
+  if (topic && parts[1] === 'new-campaign') return <NewCampaign key={topic.id + query} topic={topic} query={new URLSearchParams(query)} />;
   if (topic && parts[1] === 'campaign' && parts[2]) return <CampaignPage topic={topic} iid={Number(parts[2])} />;
   if (topic) return <TopicPage key={topic.id} topic={topic} />;
   return <Portfolio />;
@@ -438,6 +453,7 @@ function TopicPage({ topic }: { topic: Topic }) {
         </div>
       </header>
 
+      {topic.baseline && <ComponentsPanel topic={topic} />}
       <div className="topic-cols">
         <div>
           {topic.round && (
@@ -795,6 +811,7 @@ function CampaignPage({ topic, iid }: { topic: Topic; iid: number }) {
         {c.notAffected > 0 && <span className="muted">{c.notAffected} not affected</span>}
         {t.lead !== topic.id && t.lead && <span className="muted">· lead topic: {svc.topics.topics.find((x) => x.id === t.lead)?.name}</span>}
       </div>
+      {it.check && <CampaignComponents campaign={it} issues={c.issues} />}
       <table className="camp-table">
         <thead>
           <tr>
@@ -894,26 +911,38 @@ function daysAgo(iso: string, today: string) {
 
 /* ---------- new campaign ---------- */
 
-function NewCampaign({ topic }: { topic: Topic }) {
+function NewCampaign({ topic, query }: { topic: Topic; query: URLSearchParams }) {
   const { svc, today, me, run, reload, toast } = useApp();
   const all = svc.topics.topics;
   const word = topic.kind === 'cross-cutting' ? 'campaign' : 'initiative';
-  const [title, setTitle] = useState('');
-  const [severity, setSeverity] = useState<Severity | ''>(topic.kind === 'cross-cutting' ? 'high' : '');
+  // From the version grid: the target and the chosen components (project paths).
+  const check = parseCheck(query.get('check') ?? undefined);
+  const picked = check ? (query.get('components') ?? '').split(',').filter(Boolean) : [];
+  const scanned = new Map((svc.components?.components ?? []).map((c) => [c.path, c]));
+  const teamOf = (path: string) => scanned.get(path)?.team ?? svc.topics.teams.find((t) => t.group && path.startsWith(`${t.group}/`))?.name;
+  const [title, setTitle] = useState(check ? `Move to ${checkLabel(check)}` : '');
+  const [severity, setSeverity] = useState<Severity | ''>(topic.kind === 'cross-cutting' && !check ? 'high' : '');
   const [due, setDue] = useState(addDays(today, 14));
   const [link, setLink] = useState('');
   const [related, setRelated] = useState<string[]>([]);
   const [lead, setLead] = useState(topic.sme ?? me);
-  const [text, setText] = useState('## Why\n\n\n\n## What to do\n\n- [ ] \n');
+  const [text, setText] = useState(
+    check
+      ? `## Why\n\n\n\n## What to do\n\n- [ ] Update the build to ${checkLabel(check)}\n- [ ] Deploy to production\n`
+      : '## Why\n\n\n\n## What to do\n\n- [ ] \n',
+  );
   const [progress, setProgress] = useState('');
   const editor = useRef<EditorHandle>(null);
   const unknown = useUnknownUsers([...mentionsIn(text), lead.replace(/^@/, '')].filter(Boolean));
   const { completions, knowledge } = useEditorData('description', { unknown });
   const [rows, setRows] = useState(() =>
-    svc.topics.teams.map((team) => {
-      const contact = contactFor(team, topic.id, []);
-      return { team, contact: contact ?? '', on: Boolean(contact) };
-    }),
+    svc.topics.teams
+      .map((team) => {
+        const contact = contactFor(team, topic.id, []);
+        const components = picked.filter((p) => teamOf(p) === team.name);
+        return { team, contact: contact ?? '', on: check ? components.length > 0 : Boolean(contact), components };
+      })
+      .filter((r) => !check || r.components.length),
   );
   // A related topic can give a team without a contact for the lead topic its contact.
   useEffect(() => {
@@ -942,7 +971,8 @@ function NewCampaign({ topic }: { topic: Topic }) {
           topics: { lead: topic.id, related },
           leadPerson: lead.replace(/^@/, ''),
           text,
-          teams: chosen.map((r) => ({ team: r.team, contact: r.contact.replace(/^@/, '').trim() || undefined })),
+          teams: chosen.map((r) => ({ team: r.team, contact: r.contact.replace(/^@/, '').trim() || undefined, components: check ? r.components : undefined })),
+          check,
         },
         setProgress,
       ),
@@ -1011,6 +1041,14 @@ function NewCampaign({ topic }: { topic: Topic }) {
             Lead person
             <input id="camp-lead" list="users" value={lead} onChange={(e) => setLead(e.target.value)} className={leadUnknown ? 'err' : ''} />
           </label>
+          {check && (
+            <div className="tcard check-card" id="camp-check">
+              <b>Checked against the code: {checkLabel(check)}</b>
+              <span className="muted small">
+                {picked.length} component{picked.length === 1 ? '' : 's'} in {rows.length} team{rows.length === 1 ? '' : 's'}. Arch reads each one's build file and closes a team's issue when all its components are there, and reopens it while one isn't.
+              </span>
+            </div>
+          )}
           <div className="fld">
             Description <span className="muted small">copied into every team's issue, with the team's own components added</span>
             <div className="ed-card composer camp-editor">
@@ -1050,6 +1088,7 @@ function NewCampaign({ topic }: { topic: Topic }) {
               <div key={r.team.name} className={`team-pick-row${r.on ? '' : ' off'}`} data-team={r.team.name}>
                 <input type="checkbox" checked={r.on} aria-label={`Ask ${r.team.name}`} onChange={() => setRows((rs) => rs.map((x, k) => (k === n ? { ...x, on: !x.on } : x)))} />
                 <b>{r.team.name}</b>
+                {check && <span className="pick-comps">{r.components.map((p) => p.split('/').pop()).join(', ')}</span>}
                 <input
                   list="users"
                   className={`contact${r.on && !r.contact.trim() ? ' warn' : ''}`}
@@ -1184,5 +1223,372 @@ export function CampaignLink({ item }: { item: Item }) {
         {item.kind === 'campaign' ? 'Team status →' : `${parent?.title ?? `#${iid}`}${item.campaign ? ` · ${item.campaign.team}` : ''}`}
       </a>
     </span>
+  );
+}
+
+/* ---------- component updates: the version grid ---------- */
+
+const ago = (iso: string) => {
+  const m = Math.round((Date.now() - Date.parse(iso)) / 60000);
+  return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 48 * 60 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`;
+};
+
+/** The last reading of the components; reads them again when there is none or it is older than 12 hours. */
+function useComponents(auto: boolean) {
+  const { svc, items, today, toast, reload } = useApp();
+  const [scan, setScan] = useState<ComponentScan | null>(() => svc.loadComponentsCache());
+  const [progress, setProgress] = useState('');
+  const busy = useRef(false);
+  const read = async () => {
+    if (busy.current) return;
+    busy.current = true;
+    setProgress('Reading…');
+    try {
+      const s = await svc.scanComponents((d, n) => setProgress(`Reading ${d} of ${n}…`));
+      setScan(s);
+      const r = await svc.syncUpdateCampaigns(items, s, today);
+      if (r.closed || r.reopened) {
+        toast(`Following the code: ${plural(r.closed, 'team issue')} closed, ${r.reopened} reopened`);
+        await reload();
+      }
+    } catch (e) {
+      toast(`Couldn't read the components: ${(e as Error).message}`, 'err');
+    } finally {
+      busy.current = false;
+      setProgress('');
+    }
+  };
+  useEffect(() => {
+    if (auto && (!scan || Date.now() - Date.parse(scan.at) > 12 * 3600_000)) read();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  return { scan, read, progress };
+}
+
+function ReadAgain({ scan, read, progress }: ReturnType<typeof useComponents>) {
+  return (
+    <span className="muted small read-again">
+      {progress || (scan ? `Versions read from ${plural(scan.components.length, 'repository').replace('repositorys', 'repositories')} · ${ago(scan.at)}` : 'Not read yet')}
+      <button type="button" className="ghost xs" id="read-again" disabled={Boolean(progress)} onClick={read}>
+        Read again
+      </button>
+    </span>
+  );
+}
+
+const VS_CLASS: Record<VersionStatus, string> = { current: 'vs-current', behind: 'vs-behind', allowed: 'vs-allowed', below: 'vs-below', unknown: 'vs-unknown', 'n/a': 'vs-na' };
+
+function VersionCell({ c, tech, topic }: { c: Component; tech: Tech; topic: Topic }) {
+  const { today } = useApp();
+  const v = versionStatus(c, tech, topic.baseline?.[tech], today);
+  if (v.status === 'n/a') return <span className="muted">{tech === 'tomcat' && c.versions['spring-boot'] ? 'embedded' : '—'}</span>;
+  return (
+    <span className={`vs ${VS_CLASS[v.status]}`} title={v.until ? `Allowed until ${v.until}` : STATUS_LABEL[v.status]}>
+      {c.versions[tech] ?? '?'}
+      {v.until && <small> until {v.until}</small>}
+    </span>
+  );
+}
+
+function ComponentsPanel({ topic }: { topic: Topic }) {
+  const { svc, items, today, standards } = useApp();
+  const comps = useComponents(true);
+  const { scan } = comps;
+  const baseline = topic.baseline!;
+  const techs = TECHS.filter((t) => baseline[t]);
+  const [team, setTeam] = useState('');
+  const [tech, setTech] = useState<Tech | ''>('');
+  const [status, setStatus] = useState<VersionStatus | ''>('');
+  const [sel, setSel] = useState<string[]>([]);
+  const [target, setTarget] = useState('');
+  const list = scan?.components ?? [];
+  const statusOf = (c: Component) => (tech ? versionStatus(c, tech, baseline[tech], today).status : componentStatus(c, baseline, today));
+  const java = list.filter((c) => componentStatus(c, baseline, today) !== 'n/a');
+  const count = (s: VersionStatus) => java.filter((c) => componentStatus(c, baseline, today) === s);
+  const below = count('below');
+  const shown = list.filter((c) => (!team || c.team === team) && (!status || statusOf(c) === status));
+  const chosen = list.filter((c) => sel.includes(c.path));
+  const campaigns = items.filter((i) => i.kind === 'campaign' && i.open && i.check && itemTopics(i.labels).lead === topic.id).map((c) => campaignView(c, items, today));
+  // The target: the technology filtered by, else the first one some chosen component is below.
+  const defaultTarget = (() => {
+    const t = tech || techs.find((x) => chosen.some((c) => versionStatus(c, x, baseline[x], today).status === 'below')) || techs[0];
+    return t ? `${t}:${baseline[t]!.minimum}` : '';
+  })();
+  const goal = target || defaultTarget;
+  const start = () => go(`${topicHref(topic.id)}/new-campaign?check=${goal}&components=${encodeURIComponent(sel.join(','))}`);
+
+  return (
+    <div id="components">
+      <div className="baseline">
+        <div className="baseline-h">
+          <b>Baseline</b>
+          {topic.standard && (
+            <button type="button" className="link small" onClick={() => standards({ open: topic.standard })}>
+              Standard
+            </button>
+          )}
+          {svc.topics.editUrl && (
+            <a className="small" href={svc.topics.editUrl} target="_blank" rel="noreferrer">
+              Propose a change ↗
+            </a>
+          )}
+        </div>
+        {techs.map((t) => {
+          const r = baseline[t]!;
+          return (
+            <div className="baseline-row" key={t} data-tech={t}>
+              <span className="b-tech">{TECH_LABEL[t]}</span>
+              <span>
+                ≥ <b>{r.minimum}</b>
+                {r.latest && <span className="muted"> · current {r.latest}</span>}
+                {r.allowed.map((a) => (
+                  <span key={a.version} className="muted">
+                    {' '}
+                    · {a.version} until {a.until}
+                  </span>
+                ))}
+                {r.note && <span className="muted"> · {r.note}</span>}
+              </span>
+            </div>
+          );
+        })}
+      </div>
+      <div className="stats">
+        <div className="stat">
+          <b>
+            {count('current').length} <small>of {java.length}</small>
+          </b>
+          <span>components current</span>
+        </div>
+        <div className="stat">
+          <b>{count('behind').length + count('allowed').length}</b>
+          <span>behind, still allowed</span>
+        </div>
+        <div className={`stat ${below.length ? 'stat-alert' : ''}`}>
+          <b>{below.length}</b>
+          <span>below the baseline · {plural(new Set(below.map((c) => c.team)).size, 'team')}</span>
+        </div>
+      </div>
+      {campaigns.map((c) => (
+        <a key={c.campaign.iid} className="camp-line" href={campaignHref(topic.id, c.campaign.iid)}>
+          Open campaign: <b>{c.campaign.title}</b> · {c.fixed} of {c.affected} teams done{c.campaign.due ? ` · deadline ${humanDue(c.campaign.due, today)}` : ''}
+        </a>
+      ))}
+      <Section title="Components" count={list.length} actions={<ReadAgain {...comps} />}>
+        {scan?.errors.length ? <div className="banner warn">{scan.errors.join(' · ')}</div> : null}
+        <div className="grid-filters">
+          <select aria-label="Team" value={team} onChange={(e) => setTeam(e.target.value)} id="f-team">
+            <option value="">Team: all</option>
+            {svc.topics.teams.map((t) => (
+              <option key={t.name}>{t.name}</option>
+            ))}
+          </select>
+          <select aria-label="Technology" value={tech} onChange={(e) => setTech(e.target.value as Tech | '')} id="f-tech">
+            <option value="">Technology: all</option>
+            {techs.map((t) => (
+              <option key={t} value={t}>
+                {TECH_LABEL[t]}
+              </option>
+            ))}
+          </select>
+          <select aria-label="Status" value={status} onChange={(e) => setStatus(e.target.value as VersionStatus | '')} id="f-status">
+            <option value="">Status: all</option>
+            {(['below', 'allowed', 'behind', 'current', 'unknown', 'n/a'] as VersionStatus[]).map((x) => (
+              <option key={x} value={x}>
+                {x === 'n/a' ? 'Not Java' : STATUS_LABEL[x]}
+              </option>
+            ))}
+          </select>
+          <span className="muted small">
+            Showing {shown.length} of {list.length}
+          </span>
+        </div>
+        {!scan && comps.progress ? (
+          <div className="muted small">{comps.progress}</div>
+        ) : (
+          <table className="comp-grid">
+            <thead>
+              <tr>
+                <th />
+                <th>Component</th>
+                <th>Team</th>
+                {techs.map((t) => (
+                  <th key={t}>{TECH_LABEL[t]}</th>
+                ))}
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {shown.map((c) => {
+                const st = componentStatus(c, baseline, today);
+                const on = sel.includes(c.path);
+                return (
+                  <tr key={c.path} data-component={c.name} className={on ? 'sel' : ''}>
+                    <td>
+                      {st !== 'n/a' && (
+                        <input type="checkbox" aria-label={`Select ${c.name}`} checked={on} onChange={() => setSel((s) => (on ? s.filter((x) => x !== c.path) : [...s, c.path]))} />
+                      )}
+                    </td>
+                    <td>
+                      <a href={c.file ? `${c.webUrl}/-/blob/${c.branch}/${c.file}` : c.webUrl} target="_blank" rel="noreferrer">
+                        {c.name}
+                      </a>
+                      <div className="muted small">{c.error ? c.error : c.build === 'none' ? 'no build file' : c.build === 'node' ? 'Node' : `${c.file}${c.war ? ' · WAR' : ''}`}</div>
+                    </td>
+                    <td>{c.team}</td>
+                    {techs.map((t) => (
+                      <td key={t}>
+                        <VersionCell c={c} tech={t} topic={topic} />
+                      </td>
+                    ))}
+                    <td>
+                      <span className={`st-chip ${VS_CLASS[st]}`}>{st === 'n/a' ? 'Not Java' : STATUS_LABEL[st]}</span>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        )}
+      </Section>
+      {sel.length > 0 && (
+        <div className="sel-bar" id="sel-bar">
+          <span>
+            <b>{plural(sel.length, 'component')} selected</b> in {plural(new Set(chosen.map((c) => c.team)).size, 'team')}
+          </span>
+          <label className="small">
+            Target{' '}
+            <select id="sel-target" value={goal} onChange={(e) => setTarget(e.target.value)}>
+              {techs.map((t) => (
+                <option key={t} value={`${t}:${baseline[t]!.minimum}`}>
+                  {checkLabel({ tech: t, minimum: baseline[t]!.minimum })}
+                </option>
+              ))}
+            </select>
+          </label>
+          <span className="grow" />
+          <button type="button" className="ghost sm" onClick={() => setSel([])}>
+            Clear
+          </button>
+          <button type="button" className="primary sm" id="start-campaign" onClick={start}>
+            Start campaign for these {sel.length} →
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ---------- update campaigns: each team's components against the target ---------- */
+
+function CampaignComponents({ campaign, issues }: { campaign: Item; issues: Item[] }) {
+  const { svc, today, run, reload, userMap, me } = useApp();
+  const comps = useComponents(true);
+  const check = campaign.check!;
+  const byPath = new Map((comps.scan?.components ?? []).map((c) => [c.path, c]));
+  const [ask, setAsk] = useState<{ el: HTMLElement; issue: Item; path: string } | null>(null);
+  const [until, setUntil] = useState('');
+  const [why, setWhy] = useState('');
+  const rows = issues.flatMap((i) => (i.campaign?.components ?? []).map((path) => ({ issue: i, path, c: byPath.get(path) })));
+  const verified = rows.filter((r) => r.c && meets(r.c, check)).length;
+  const lead = campaign.assignee?.username ?? me;
+  return (
+    <>
+      <div className="camp-check" id="camp-check">
+        <span>
+          <b>{verified}</b> of {rows.length} components on {checkLabel(check)}
+        </span>
+        <ReadAgain {...comps} />
+      </div>
+      <table className="camp-table comp-check">
+        <thead>
+          <tr>
+            <th>Component</th>
+            <th>Team</th>
+            <th>{TECH_LABEL[check.tech]}</th>
+            <th>State</th>
+            <th />
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map(({ issue, path, c }) => {
+            const ok = c ? meets(c, check) : undefined;
+            const ex = issue.campaign?.exceptions?.[path];
+            const exOn = ex && ex >= today;
+            const state = ok ? 'verified' : ok === undefined ? 'unknown' : exOn ? 'exception' : issue.campaign?.outcome === 'not-affected' ? 'not-affected' : 'below';
+            return (
+              <tr key={path} data-component={path.split('/').pop()} data-state={state}>
+                <td>
+                  {c ? (
+                    <a href={c.file ? `${c.webUrl}/-/blob/${c.branch}/${c.file}` : c.webUrl} target="_blank" rel="noreferrer">
+                      {c.name}
+                    </a>
+                  ) : (
+                    path.split('/').pop()
+                  )}
+                </td>
+                <td>{issue.campaign!.team}</td>
+                <td>{c ? c.versions[check.tech] ?? (c.build === 'node' ? 'not Java' : '?') : '—'}</td>
+                <td>
+                  <span className={`st st-${state === 'verified' ? 'fixed' : state === 'below' ? 'late' : state === 'not-affected' ? 'not-affected' : 'open'}`}>
+                    {state === 'verified' ? 'Verified' : state === 'below' ? 'Below target' : state === 'exception' ? `Exception until ${ex}` : state === 'not-affected' ? 'Not affected' : 'Not read'}
+                  </span>
+                  {ex && !exOn && <span className="muted small"> exception ended {ex}</span>}
+                </td>
+                <td>
+                  {state === 'below' && (
+                    <button
+                      type="button"
+                      className="ghost xs"
+                      data-act="exception"
+                      title={`Only ${userMap.get(lead)?.name ?? lead}, who leads the campaign, should approve`}
+                      onClick={(e) => (setUntil(addDays(campaign.due ?? today, 30)), setWhy(''), setAsk({ el: e.currentTarget, issue, path }))}
+                    >
+                      Approve exception…
+                    </button>
+                  )}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      {ask && (
+        <Popover anchor={ask.el} onClose={() => setAsk(null)}>
+          <form
+            className="answer-box"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const a = ask;
+              setAsk(null);
+              await run(`Exception approved for ${a.path.split('/').pop()}`, () => svc.approveException(a.issue, a.path, until, why.trim()));
+              await reload();
+            }}
+          >
+            <label>
+              Allowed to stay below the target until
+              <input type="date" id="ex-until" value={until} min={today} onChange={(e) => setUntil(e.target.value)} />
+            </label>
+            <label>
+              Why
+              <input id="ex-why" value={why} onChange={(e) => setWhy(e.target.value)} placeholder="e.g. the vendor's library supports it from March" />
+            </label>
+            <button type="submit" className="primary sm" id="ex-save" disabled={!until || !why.trim()}>
+              Approve until {until || '…'}
+            </button>
+          </form>
+        </Popover>
+      )}
+      <details className="how-done">
+        <summary>How done is decided</summary>
+        <ol>
+          <li>Arch reads pom.xml or build.gradle on each component's default branch when you open this page (if the last reading is older than 12 hours) or click Read again.</li>
+          <li>A component counts as done when its version meets the target: verified.</li>
+          <li>A team's issue closes itself when all its components are verified or have an approved exception.</li>
+          <li>Closing the issue by hand doesn't count: Arch reopens it with a comment while the code still disagrees.</li>
+          <li>Exceptions are approved by the campaign's lead and carry a date; after it, the component counts again.</li>
+        </ol>
+      </details>
+    </>
   );
 }

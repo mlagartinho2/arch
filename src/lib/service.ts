@@ -6,6 +6,17 @@ import { LABELS, LABEL_DEFS, setMarker, toItem, type Item } from './model';
 import { addDays, todayIso } from './dates';
 import { StandardsService } from './standardsService';
 import {
+  checkLabel,
+  formatExceptions,
+  meets,
+  parseGradle,
+  parsePom,
+  TECH_LABEL,
+  type Component,
+  type ComponentScan,
+  type Tech,
+} from './components';
+import {
   EMPTY_TOPICS,
   campaignDescription,
   parseTopicsYaml,
@@ -33,8 +44,23 @@ export interface CampaignInput {
   leadPerson: string;
   /** Markdown copied into every team's issue */
   text: string;
-  teams: { team: Team; contact?: string }[];
+  /** Per team: its contact, and for an update campaign the components (project paths) it has to update */
+  teams: { team: Team; contact?: string; components?: string[] }[];
   meetingIid?: number;
+  /** Update campaigns: what the code has to meet, checked against the components' build files */
+  check?: { tech: Tech; minimum: string };
+}
+
+const COMPONENTS_KEY = 'arch.components.v1';
+
+/** Runs `work` over `list`, at most `n` at a time. */
+async function pool<T>(list: T[], n: number, work: (x: T) => Promise<void>) {
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(n, list.length) }, async () => {
+      while (next < list.length) await work(list[next++]);
+    }),
+  );
 }
 
 export interface MeetingInput {
@@ -53,6 +79,8 @@ export class Service {
   std: StandardsService;
   /** Topics, SMEs, teams and contacts from topics.yml */
   topics: TopicsConfig = EMPTY_TOPICS;
+  /** The last reading of the teams' components (kept in the browser between visits) */
+  components: ComponentScan | null = null;
 
   constructor(public gl: GitLab, public settings: Settings) {
     this.std = new StandardsService(gl, settings, () => this.me, () => this.project.id, () => this.crews());
@@ -329,6 +357,127 @@ export class Service {
     return this.gl.notes(it.projectId, it.iid);
   }
 
+  // ---------- component updates ----------
+
+  /** The last reading of the components, from this browser (null if never read here). */
+  loadComponentsCache(): ComponentScan | null {
+    if (this.components) return this.components;
+    try {
+      const all = JSON.parse(localStorage.getItem(COMPONENTS_KEY) ?? '{}') as Record<string, ComponentScan>;
+      this.components = all[this.gl.baseUrl] ?? null;
+    } catch {
+      this.components = null;
+    }
+    return this.components;
+  }
+
+  /**
+   * Reads every project in each team's GitLab group: pom.xml, else build.gradle.kts or build.gradle, on its default
+   * branch, for the Java, Spring Boot and Tomcat versions. A project with only package.json is a Node component.
+   */
+  async scanComponents(onProgress?: (done: number, total: number) => void): Promise<ComponentScan> {
+    const errors: string[] = [];
+    const projects: { team: string; p: GlProject }[] = [];
+    for (const t of this.topics.teams.filter((x) => x.group)) {
+      try {
+        for (const p of await this.gl.groupProjects(t.group!)) projects.push({ team: t.name, p });
+      } catch (e) {
+        errors.push(`${t.name}: couldn't list the projects of ${t.group} (${(e as Error).message})`);
+      }
+    }
+    const components: Component[] = [];
+    let done = 0;
+    onProgress?.(0, projects.length);
+    await pool(projects, 6, async ({ team, p }) => {
+      components.push(await this.readComponent(team, p));
+      onProgress?.(++done, projects.length);
+    });
+    components.sort((a, b) => a.team.localeCompare(b.team) || a.name.localeCompare(b.name));
+    this.components = { at: new Date().toISOString(), components, errors };
+    try {
+      const all = JSON.parse(localStorage.getItem(COMPONENTS_KEY) ?? '{}') as Record<string, ComponentScan>;
+      all[this.gl.baseUrl] = this.components;
+      localStorage.setItem(COMPONENTS_KEY, JSON.stringify(all));
+    } catch {
+      /* storage full or off: keep it for this visit */
+    }
+    return this.components;
+  }
+
+  private async readComponent(team: string, p: GlProject): Promise<Component> {
+    const base: Component = {
+      path: p.path_with_namespace,
+      name: p.path_with_namespace.split('/').pop()!,
+      team,
+      webUrl: p.web_url,
+      branch: p.default_branch,
+      build: 'none',
+      versions: {},
+      war: false,
+    };
+    if (!p.default_branch) return { ...base, error: 'Empty repository' };
+    const file = async (f: string) => {
+      try {
+        return await this.gl.rawFile(p.id, f, p.default_branch);
+      } catch (e) {
+        if (e instanceof GitLabError && e.status === 404) return null;
+        throw e;
+      }
+    };
+    try {
+      const pom = await file('pom.xml');
+      if (pom !== null) return { ...base, build: 'maven', file: 'pom.xml', ...parsePom(pom) };
+      for (const f of ['build.gradle.kts', 'build.gradle']) {
+        const g = await file(f);
+        if (g !== null) return { ...base, build: 'gradle', file: f, ...parseGradle(g) };
+      }
+      return { ...base, build: (await file('package.json')) !== null ? 'node' : 'none' };
+    } catch (e) {
+      return { ...base, error: (e as Error).message };
+    }
+  }
+
+  /**
+   * Update campaigns follow the code: a team issue closes when all its components meet the target (or have an
+   * approved exception that hasn't expired), and reopens while one still doesn't. Issues marked not affected stay
+   * closed; components the last reading doesn't have, or couldn't read, decide nothing.
+   */
+  async syncUpdateCampaigns(items: Item[], scan: ComponentScan, today: string) {
+    const byPath = new Map(scan.components.map((c) => [c.path, c]));
+    let closed = 0;
+    let reopened = 0;
+    for (const camp of items.filter((i) => i.kind === 'campaign' && i.open && i.check)) {
+      const check = camp.check!;
+      for (const it of items.filter((i) => i.campaign?.iid === camp.iid && i.campaign.outcome !== 'not-affected' && i.campaign.components?.length)) {
+        const comps = it.campaign!.components!.map((p) => byPath.get(p));
+        if (comps.some((c) => !c || meets(c, check) === undefined)) continue;
+        const ex = it.campaign!.exceptions ?? {};
+        const missing = comps.filter((c) => !meets(c!, check) && !(ex[c!.path] && ex[c!.path] >= today));
+        const tech = TECH_LABEL[check.tech];
+        if (it.open && !missing.length) {
+          await this.gl.updateIssue(it.projectId, it.iid, { state_event: 'close' });
+          const list = comps.map((c) => `${c!.name} (${c!.versions[check.tech] ?? 'n/a'}${ex[c!.path] && !meets(c!, check) ? `, exception until ${ex[c!.path]}` : ''})`).join(', ');
+          await this.gl.addNote(it.projectId, it.iid, `✅ All components meet ${checkLabel(check)}: ${list}. Closed by Arch.`);
+          closed++;
+        } else if (!it.open && missing.length) {
+          await this.gl.updateIssue(it.projectId, it.iid, { state_event: 'reopen' });
+          const list = missing.map((c) => `${c!.name} is on ${tech} ${c!.versions[check.tech] ?? '?'}`).join(', ');
+          await this.gl.addNote(it.projectId, it.iid, `↩️ Reopened by Arch: ${list} (needs ${checkLabel(check)}).`);
+          reopened++;
+        }
+      }
+    }
+    return { closed, reopened };
+  }
+
+  /** The campaign's lead allows a component to stay below the target until a date. */
+  async approveException(it: Item, path: string, until: string, reason: string) {
+    const ex = { ...(it.campaign?.exceptions ?? {}), [path]: until };
+    const r = toItem(await this.gl.updateIssue(it.projectId, it.iid, { description: setMarker(it.description, 'exceptions', formatExceptions(ex)) }));
+    await this.gl.addNote(it.projectId, it.iid, `⏳ Exception approved for ${path.split('/').pop()} until ${until}${reason ? `: ${reason}` : ''}`);
+    return r;
+  }
+
   /** Sets the lead topic and the related topics (labels topic::<id> and topic:<id>). */
   setTopics(it: Item, t: TopicChoice) {
     return this.gl.updateIssue(it.projectId, it.iid, { labels: withTopics(it.labels, t.lead, t.related).join(',') }).then(toItem);
@@ -344,6 +493,7 @@ export class Service {
     if (c.severity) labels.push(`severity::${c.severity}`);
     onProgress?.('Creating the campaign…');
     let description = campaignDescription({ text: c.text, severity: c.severity, link: c.link });
+    if (c.check) description = setMarker(description, 'check', `${c.check.tech}:${c.check.minimum}`);
     if (c.meetingIid) description = setMarker(`From meeting #${c.meetingIid}\n\n${description}`, 'meeting', String(c.meetingIid));
     const parent = await this.gl.createIssue(pid, {
       title: c.title,
@@ -354,17 +504,29 @@ export class Service {
     });
     const issues: Item[] = [];
     const errors: string[] = [];
-    for (const [n, { team, contact }] of c.teams.entries()) {
+    for (const [n, { team, contact, components: chosen }] of c.teams.entries()) {
       onProgress?.(`Creating the issue for ${team.name} (${n + 1}/${c.teams.length})…`);
       try {
-        const components = team.group
-          ? (await this.gl.groupProjects(team.group).catch(() => [])).map((p) => p.path_with_namespace.split('/').pop()!)
-          : [];
+        const components = chosen
+          ? chosen.map((p) => p.split('/').pop()!)
+          : team.group
+            ? (await this.gl.groupProjects(team.group).catch(() => [])).map((p) => p.path_with_namespace.split('/').pop()!)
+            : [];
         const assignee = contact ? await this.gl.userByUsername(contact) : null;
         if (contact && !assignee) errors.push(`${team.name}: @${contact} is not a GitLab user; the issue is unassigned`);
         const issue = await this.gl.createIssue(pid, {
           title: `${team.name}: ${c.title}`,
-          description: teamIssueDescription({ campaignIid: parent.iid, text: c.text, team: team.name, contact: assignee ? contact : undefined, due: c.due, components, link: c.link }),
+          description: teamIssueDescription({
+            campaignIid: parent.iid,
+            text: c.text,
+            team: team.name,
+            contact: assignee ? contact : undefined,
+            due: c.due,
+            components,
+            link: c.link,
+            check: c.check,
+            paths: chosen,
+          }),
           labels: [LABELS.campaignTeam, ...labels].join(','),
           assignee_ids: assignee ? [assignee.id] : undefined,
           due_date: c.due,

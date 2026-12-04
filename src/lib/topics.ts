@@ -1,6 +1,7 @@
 // Decentral and cross-cutting topics: who drives them (SME), which teams they concern, who the contact in each team is.
 // Configured in topics.yml in the standards repository (changes go through a merge request), read-only in Arch.
 import { parse } from 'yaml';
+import { checkLabel, parseBaseline, type Baseline, type Tech } from './components';
 import { addDays } from './dates';
 import { getMarker, isOverdue, setMarker, type Item } from './model';
 
@@ -21,6 +22,10 @@ export interface Topic {
   /** Days between rounds, used to suggest the next one */
   every?: number;
   description?: string;
+  /** Supported versions (Component updates): Java, Spring Boot, Tomcat */
+  baseline?: Baseline;
+  /** Standard that explains the baseline, by id */
+  standard?: string;
 }
 
 export interface Team {
@@ -77,7 +82,8 @@ export function parseTopicsYaml(text: string): TopicsConfig {
   const problems: string[] = [];
   let doc: unknown;
   try {
-    doc = parse(text);
+    // Failsafe schema: every value is a string, so versions such as 3.10 aren't read as the number 3.1.
+    doc = parse(text, { schema: 'failsafe' });
   } catch (e) {
     return { ...EMPTY_TOPICS, problems: [`topics.yml is not valid YAML: ${(e as Error).message.split('\n')[0]}`] };
   }
@@ -108,6 +114,8 @@ export function parseTopicsYaml(text: string): TopicsConfig {
       round: str(t.round) || undefined,
       every: Number.isFinite(every) && every > 0 ? every : undefined,
       description: str(t.description) || undefined,
+      baseline: parseBaseline(t.baseline, id, problems),
+      standard: str(t.standard) || undefined,
     });
   }
   const teams: Team[] = [];
@@ -285,15 +293,21 @@ export function teamIssueDescription(o: {
   due?: string;
   components: string[];
   link?: string;
+  /** Update campaigns: the target, and the components' project paths (kept in a marker for the check) */
+  check?: { tech: Tech; minimum: string };
+  paths?: string[];
 }): string {
   const lines = [
     `**Campaign:** #${o.campaignIid} · **Team:** ${o.team}${o.contact ? ` · **Responsible:** @${o.contact}` : ''}${o.due ? ` · **Due:** ${o.due}` : ''}`,
     o.link ? `**Reference:** ${o.link}` : '',
     o.text.trim(),
     o.components.length ? `### Your components\n\n${o.components.map((c) => `- [ ] ${c}`).join('\n')}` : '',
-    'Close this issue when it is done. If it does not concern your team, say why in a comment; the campaign lead marks it **Not affected**.',
+    o.check
+      ? `Arch reads the build file (pom.xml or build.gradle) on each component's default branch and closes this issue when all of them are on **${checkLabel(o.check)}**; it reopens it while one isn't. If a component can't make the deadline, ask for an exception in a comment, with a date.`
+      : 'Close this issue when it is done. If it does not concern your team, say why in a comment; the campaign lead marks it **Not affected**.',
   ].filter(Boolean);
   let d = lines.join('\n\n');
+  if (o.paths?.length) d = setMarker(d, 'components', encodeURIComponent(o.paths.join(',')));
   d = setMarker(d, 'campaign', String(o.campaignIid));
   d = setMarker(d, 'team', encodeURIComponent(o.team));
   return d;

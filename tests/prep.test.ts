@@ -83,7 +83,8 @@ describe('prep', () => {
     const prep = buildPrep(items, { title: '1:1 Priya', attendees: ['priya.nair'], crews: ['Onboarding'], me: 'marco', users });
     const ids = Object.fromEntries(prep.sections.map((s) => [s.id, s.items.map((i) => i.iid)]));
     expect(prep.series).toBeUndefined();
-    expect(ids).toEqual({ carry: [], theyOwe: [9], mine: [10], standards: [14, 16], decisions: [] });
+    // #33: Priya's part of the Tomcat 9 campaign (Payments' ledger).
+    expect(ids).toEqual({ carry: [], theyOwe: [9, 33], mine: [10], standards: [14, 16], decisions: [] });
   });
 
   it('renders the agenda and capture notes', async () => {

@@ -4,10 +4,10 @@ test.describe('topics', () => {
   test('portfolio: My topics by default, all topics on demand; the nav lists my topics', async ({ page }) => {
     await page.locator('[data-nav="topics"]').click();
     await expect(page).toHaveURL(/#\/topics$/);
-    await expect(page.locator('#portfolio .topic-card')).toHaveCount(2);
+    await expect(page.locator('#portfolio .topic-card')).toHaveCount(3);
     await expect(page.locator('#portfolio .topic-card[data-topic="architecture"]')).toContainText('Mine');
     await page.locator('[data-filter="all"]').click();
-    await expect(page.locator('#portfolio .topic-card')).toHaveCount(9);
+    await expect(page.locator('#portfolio .topic-card')).toHaveCount(10);
     await expect(page.locator('.topic-card[data-topic="vulnerabilities"]')).toContainText('1 of 4 teams fixed');
     await expect(page.locator('[data-nav="topic-rest"]')).toBeVisible();
 
