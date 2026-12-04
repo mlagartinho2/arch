@@ -53,6 +53,21 @@ export interface CampaignInput {
 
 const COMPONENTS_KEY = 'arch.components.v1';
 
+/** A project by its full path, with a message that says which setting is wrong when GitLab doesn't find it. */
+export async function findProject(gl: GitLab, path: string, setting: string) {
+  if (!path.trim()) throw new Error(`${setting} is empty: give its full path, e.g. my-group/follow-ups.`);
+  try {
+    return await gl.project(path.trim());
+  } catch (e) {
+    if (e instanceof GitLabError && e.status === 404) {
+      throw new Error(
+        `${setting} "${path}" wasn't found on ${gl.baseUrl}. Use its full path as in its URL (group/project, e.g. my-group/follow-ups), and check that your token's user can open it.`,
+      );
+    }
+    throw e;
+  }
+}
+
 /** Runs `work` over `list`, at most `n` at a time. */
 async function pool<T>(list: T[], n: number, work: (x: T) => Promise<void>) {
   let next = 0;
@@ -87,7 +102,11 @@ export class Service {
   }
 
   async init() {
-    const [me, project] = await Promise.all([this.gl.currentUser(), this.gl.project(this.settings.followupsProject), this.loadTopics()]);
+    const [me, project] = await Promise.all([
+      this.gl.currentUser(),
+      findProject(this.gl, this.settings.followupsProject, 'Follow-ups project'),
+      this.loadTopics(),
+    ]);
     this.me = me;
     this.project = project;
     const existing = new Set((await this.gl.labels(project.id)).map((l) => l.name));

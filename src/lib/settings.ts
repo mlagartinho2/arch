@@ -53,6 +53,7 @@ export interface Settings {
 }
 
 const KEY = 'arch.settings.v1';
+const REAL_KEY = 'arch.settings.real.v1';
 
 /** The app was first called "Loose Ends". Copy its browser storage to the new keys once, so nothing is lost. */
 const LEGACY_KEYS: [string, string][] = [
@@ -117,9 +118,22 @@ export function loadSettings(): Settings {
 export function saveSettings(s: Settings) {
   try {
     localStorage.setItem(KEY, JSON.stringify(s));
+    // The real GitLab's settings are kept apart too, so trying the demo doesn't lose them.
+    if (!s.demo) localStorage.setItem(REAL_KEY, JSON.stringify(s));
   } catch {
     /* ignore */
   }
+}
+
+/** The settings last saved for a real GitLab in this browser, if any (they survive switching to the demo). */
+export function loadRealSettings(): Settings | null {
+  try {
+    const raw = localStorage.getItem(REAL_KEY);
+    if (raw) return { ...defaultSettings, ...JSON.parse(raw), demo: false };
+  } catch {
+    /* ignore */
+  }
+  return null;
 }
 
 /** The wiki standards are mirrored to; defaults to the standards project's own wiki. */

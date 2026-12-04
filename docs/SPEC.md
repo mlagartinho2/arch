@@ -114,6 +114,7 @@ TypeScript is `strict` with `noUnusedLocals` and `noUnusedParameters`. There is 
 | `src/editor/MarkdownEditor.tsx` | React wrapper around one CodeMirror view |
 | `src/editor/LineEditor.tsx` | One-line editor for Quick add: Arch suggestions and highlighting, Enter submits |
 | `src/lib/topics.ts` | topics.yml (`parseTopicsYaml`), topic labels, the team × topic matrix (`matrixCell`), campaigns (`campaignView`, issue texts), rounds |
+| `scripts/seed-test-gitlab.mjs` | Builds a made-up test setup on a real GitLab (GitLab.com Free works): follow-ups and standards projects, topics.yml, team subgroups with build files. Idempotent; `--dry-run`. `npm run seed:test-gitlab -- --group <path>` |
 | `src/lib/components.ts` | Component updates: version comparison, status against a baseline, reading pom.xml and build.gradle(.kts), the baseline in topics.yml, campaign targets and exceptions |
 | `src/components/Topics.tsx` | Portfolio, topic page, team matrix, campaign page, new campaign, the item's Topics field |
 | `src/editor/diagrams.ts` | Draws ` ```mermaid ` blocks in `MarkdownView` (Mermaid loaded on first use, sanitised SVG, cache) |
@@ -720,6 +721,7 @@ A topic with a **`baseline`** in topics.yml (in the demo: *Component updates*, c
 | localStorage key | Content |
 |---|---|
 | `arch.settings.v1` | `Settings` JSON |
+| `arch.settings.real.v1` | The last settings saved for a real GitLab (not the demo). Leaving the demo fills Settings from them; without them the GitLab fields start empty. The dev server always uses port 5173 (`strictPort`), since settings are kept per address |
 | `arch.capture-draft.v1` | In-progress meeting notes: `{ title, date, attendees, notes, base?, at? }` (`base` = the agenda it started from) |
 | `arch.drafts.v1` | Editor drafts by key: `desc:<pid>:<iid>`, `desc:<pid>:<iid>:mine`, `comment:<pid>:<iid>`, `std:<id>`, `std:new` → `{ content, base, at, extra? }` |
 | `arch.editor-prefs.v1` | `{ view, side, wrap, lineNumbers, syncScroll }` |
@@ -834,6 +836,7 @@ Covered:
 - `items.e2e.ts`: quick look task tick (saved, markers kept); ↑/↓, Enter, ←/→ and Esc; `E` opening the description editor without typing the key, `#` completion, save with markers and history; the edit conflict (Compare, Load their version; Save mine anyway); a comment that pushes the follow-up and closes the action; nudge; deep links and an unknown number.
 - `quickadd.e2e.ts`: `/` focuses Quick add; `@` and `#` suggestions; an action added with owner and date; an unknown `@user` flagged; `DONE #7` closes the item. `items.e2e.ts` also checks that the nudge message is the editor (focus, `#` suggestion, text in the posted comment).
 - `diagrams.e2e.ts`: the demo flowchart in #9 is drawn, with **Code**/**Diagram** to switch to the source and back; a flowchart inserted from `/` is drawn in the editor's preview, and a broken one shows Mermaid's message.
+- `seed.test.mjs` (unit): the test-GitLab seeder against a small in-memory GitLab: what it creates, that a second run and `--dry-run` change nothing, that its topics.yml and build files read without problems, and the message when the top-level group is missing.
 - `updates.e2e.ts`: the version grid (12 components, statuses, filters); selected components start an update campaign (title, teams, one team issue per team with only its components, markers); Read again closes and reopens team issues as the code changes; an approved exception counts.
 - `topics.e2e.ts`: portfolio (My topics by default, all topics, the nav); a topic page; the matrix (a late cell's items, Remind mentions the contact and keeps the date); a campaign (not affected needs a reason, fixed; the counts); a new campaign (issues per chosen team, contact, components, labels); changing an item's topics.
 - `standards.e2e.ts`: a major change with a rule from `/`, the version shown, the body and whole-file diffs, the merge request in "GitLab"; refusal without a changelog note; the banner for another open proposal; a new standard's draft kept when leaving.

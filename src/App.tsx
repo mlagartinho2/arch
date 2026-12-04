@@ -309,7 +309,7 @@ export default function App() {
             Arch <span className="muted">— follow-ups, decisions & standards on GitLab</span>
           </h1>
           {status === 'error' && <div className="banner err">Couldn't connect: {error}</div>}
-          <SettingsView settings={settings} onSave={saveAndApply} />
+          <SettingsView settings={settings} onSave={saveAndApply} topics={svc && status === 'ready' ? svc.topics : undefined} />
           {svc && status !== 'error' && (
             <button className="link" onClick={() => go('focus')}>
               ← Back

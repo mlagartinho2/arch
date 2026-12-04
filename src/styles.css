@@ -776,3 +776,6 @@ span.who { display: inline-flex; align-items: center; gap: 6px; }
 .check-card b { font-size: 13px; }
 .team-pick-row:has(.pick-comps) { grid-template-columns: 20px auto 1fr 1.1fr; }
 .pick-comps { font: 11.5px var(--mono); color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.teams-from-yml { display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+.teams-from-yml table { border-collapse: collapse; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); }
+.teams-from-yml td { padding: 5px 10px; border-bottom: 1px solid var(--line-2); }

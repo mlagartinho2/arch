@@ -27,6 +27,17 @@ On first start, click **Try it with demo data** to explore without a token. Demo
 
 The token is stored only in this browser's localStorage and is sent only to your GitLab. The browser calls the GitLab API directly, and GitLab allows cross-origin API calls with a token by default. If **Test connection** says "Failed to fetch", check your VPN, the URL, or any reverse proxy that strips CORS headers.
 
+### Try it on a free GitLab.com account
+
+`scripts/seed-test-gitlab.mjs` builds a small, made-up test setup in a group of yours: a `follow-ups` project, a `standards` project with `topics.yml` and two standards, and three team subgroups with two components each (`pom.xml` / `build.gradle.kts`). Everyone in `topics.yml` is you. Running it again changes nothing that is already there.
+
+1. On gitlab.com, create a private group (GitLab.com doesn't let the API create top-level groups), e.g. `arch-pilot-<you>`.
+2. Create a personal access token with the `api` scope (User settings → Access tokens), with a short expiry.
+3. Run it (Node 18+): `read -s GITLAB_TOKEN && export GITLAB_TOKEN`, then `npm run seed:test-gitlab -- --group arch-pilot-<you>` (add `--dry-run` to see what it would do first, `--url https://gitlab.example.com` for another instance).
+4. Put the values it prints into Arch's Settings, then click **Create labels**.
+
+Use made-up data only: GitLab.com is a public cloud service.
+
 ## Meeting-notes syntax
 
 ```
