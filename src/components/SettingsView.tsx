@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { GitLab } from '../lib/gitlab';
-import { DEFAULT_CATEGORIES, demoSettings, wikiTarget, type Category, type Crew, type Settings } from '../lib/settings';
+import { findProject } from '../lib/service';
+import type { TopicsConfig } from '../lib/topics';
+import { DEFAULT_CATEGORIES, demoSettings, loadRealSettings, wikiTarget, type Category, type Crew, type Settings } from '../lib/settings';
 import { slug } from '../lib/standards';
 import { resetDemo } from '../lib/demo';
 
@@ -33,10 +35,18 @@ function textToCats(t: string): Category[] {
   return out.length ? out : DEFAULT_CATEGORIES;
 }
 
-export function SettingsView({ settings, onSave }: { settings: Settings; onSave: (s: Settings) => void }) {
-  const [s, setS] = useState<Settings>(settings.demo ? { ...settings, demo: false, token: '', baseUrl: '' } : settings);
-  const [crews, setCrews] = useState(crewsToText(settings.crews));
-  const [cats, setCats] = useState(catsToText(settings.categories?.length ? settings.categories : DEFAULT_CATEGORIES));
+export function SettingsView({ settings, onSave, topics }: { settings: Settings; onSave: (s: Settings) => void; topics?: TopicsConfig }) {
+  const fromYml = !settings.demo && topics?.teams.length ? topics : undefined;
+  // Leaving demo mode: start from the real GitLab's settings saved earlier in this browser, else from empty GitLab
+  // fields, so no demo project path or team is kept by mistake.
+  const [start] = useState<Settings>(() =>
+    settings.demo
+      ? loadRealSettings() ?? { ...settings, demo: false, token: '', baseUrl: '', followupsProject: '', standardsProject: '', wikiPath: '', crews: [] }
+      : settings,
+  );
+  const [s, setS] = useState<Settings>(start);
+  const [crews, setCrews] = useState(crewsToText(start.crews));
+  const [cats, setCats] = useState(catsToText(start.categories?.length ? start.categories : DEFAULT_CATEGORIES));
   const [test, setTest] = useState<{ ok: boolean; msg: string } | null>(null);
   const set = (k: keyof Settings) => (e: React.ChangeEvent<HTMLInputElement>) =>
     setS({ ...s, [k]: k === 'defaultFollowUpDays' || k === 'adoptionDays' ? Number(e.target.value) : e.target.value });
@@ -46,10 +56,10 @@ export function SettingsView({ settings, onSave }: { settings: Settings; onSave:
     try {
       const gl = new GitLab(s.baseUrl, s.token);
       const me = await gl.currentUser();
-      const p = await gl.project(s.followupsProject);
+      const p = await findProject(gl, s.followupsProject, 'Follow-ups project');
       let extra = '';
       if (s.standardsProject) {
-        const sp = await gl.project(s.standardsProject);
+        const sp = await findProject(gl, s.standardsProject, 'Standards repository');
         extra = `, standards repo ${sp.path_with_namespace} (${sp.default_branch})`;
         const t = wikiTarget(s);
         try {
@@ -59,7 +69,7 @@ export function SettingsView({ settings, onSave }: { settings: Settings; onSave:
           throw new Error(`Can't read the ${t.kind} wiki of ${t.path}: ${(e as Error).message}${t.kind === 'group' ? ' (group wikis need GitLab Premium or Ultimate)' : ' (is the wiki enabled for that project?)'}`);
         }
       }
-      setTest({ ok: true, msg: `Signed in as @${me.username}. Follow-ups project ${p.path_with_namespace}${extra}.` });
+      setTest({ ok: true, msg: `Signed in as @${me.username}. Follow-ups project ${p.path_with_namespace}${extra}. Not saved yet: click Save & connect.` });
     } catch (e) {
       const msg = (e as Error).message;
       setTest({
@@ -132,13 +142,42 @@ export function SettingsView({ settings, onSave }: { settings: Settings; onSave:
         Categories <span className="muted">— one per line: <code>folder | Label</code></span>
         <textarea rows={4} value={cats} onChange={(e) => setCats(e.target.value)} />
       </label>
-      <label>
-        Teams that may adopt standards{' '}
-        <span className="muted">
-          — one per line: <code>Name | @team-handle | @usual-responsible</code> (handle and responsible optional)
-        </span>
-        <textarea rows={5} value={crews} onChange={(e) => setCrews(e.target.value)} />
-      </label>
+      {fromYml ? (
+        <div className="teams-from-yml" id="teams-from-yml">
+          <div>
+            Teams <span className="muted">— from topics.yml in the standards repository; they're used for adoption cycles, Prepare and campaigns</span>
+          </div>
+          <table>
+            <tbody>
+              {fromYml.teams.map((t) => (
+                <tr key={t.name}>
+                  <td>
+                    <b>{t.name}</b>
+                  </td>
+                  <td className="muted">{t.group ? `@${t.group}` : 'no group'}</td>
+                  <td className="muted">
+                    {Object.keys(t.contacts).length} contact{Object.keys(t.contacts).length === 1 ? '' : 's'}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {fromYml.editUrl && (
+            <a href={fromYml.editUrl} target="_blank" rel="noreferrer" className="small">
+              Change them in topics.yml ↗
+            </a>
+          )}
+        </div>
+      ) : (
+        <label>
+          Teams that may adopt standards{' '}
+          <span className="muted">
+            — one per line: <code>Name | @team-handle | @usual-responsible</code> (handle and responsible optional). Or list them in topics.yml, which replaces
+            this list.
+          </span>
+          <textarea rows={5} value={crews} onChange={(e) => setCrews(e.target.value)} placeholder={'Payments | @platform/crew-payments | @priya.nair'} />
+        </label>
+      )}
       <label className="narrow">
         Default adoption deadline (days)
         <input type="number" min={1} value={s.adoptionDays} onChange={set('adoptionDays')} />

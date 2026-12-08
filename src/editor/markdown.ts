@@ -154,6 +154,9 @@ export function mdRender(src: string, ctx: RenderContext = {}): Rendered {
     return `<h${level} id="${ANCHOR_PREFIX}${esc(id)}"${a.attr}>${inline(text)}</h${level}>`;
   }
   function codeBlock(code: string, lang: string, attr: string): string {
+    // Mermaid: the source stays in the page as the fallback; MarkdownView draws the diagram over it (diagrams.ts).
+    if (lang === 'mermaid')
+      return `<div class="code diagram" data-diagram="mermaid"${attr}><div class="code-h"><span>mermaid</span><span class="code-acts"><button type="button" data-code-toggle>Code</button><button type="button" data-copy>Copy</button></span></div><div class="diagram-out"></div><pre><code>${esc(code)}</code></pre></div>`;
     return `<div class="code"${attr}><div class="code-h"><span>${esc(lang || 'text')}</span><button type="button" data-copy>Copy</button></div><pre><code>${esc(code)}</code></pre></div>`;
   }
 

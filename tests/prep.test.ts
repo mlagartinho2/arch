@@ -63,7 +63,7 @@ describe('prep', () => {
 
   it('gathers a recurring meeting', async () => {
     const { items } = await load();
-    expect(listSeries(items).map((s) => s.name)).toEqual(['Payments crew sync', 'Architecture Board']);
+    expect(listSeries(items).map((s) => s.name)).toEqual(['Payments crew sync', 'Architecture Board', 'Java round']);
     const prep = buildPrep(items, {
       title: 'architecture board',
       attendees: ['anna.keller', 'jonas.weber', 'sofia.ricci', 'lukas.brunner'],
@@ -74,7 +74,8 @@ describe('prep', () => {
     const ids = Object.fromEntries(prep.sections.map((s) => [s.id, s.items.map((i) => i.iid)]));
     expect(prep.lastSession?.iid).toBe(1);
     // Adoption issues of attendees (#14 Jonas, #15 Sofia) go under standards, not under waiting.
-    expect(ids).toEqual({ carry: [7, 6, 8], theyOwe: [12], mine: [10], standards: [14, 15], decisions: [3, 4] });
+    // Attendees' campaign issues are things they owe: #22 and #24 (jackson-databind, late), #30, #28, #29 (Java 21), #19 (Lukas, from the Java round).
+    expect(ids).toEqual({ carry: [7, 6, 8], theyOwe: [22, 24, 30, 19, 12, 28, 29], mine: [10], standards: [14, 15], decisions: [3, 4] });
   });
 
   it('gathers a 1:1 without a series, and adoption issues of the selected teams', async () => {
@@ -82,7 +83,8 @@ describe('prep', () => {
     const prep = buildPrep(items, { title: '1:1 Priya', attendees: ['priya.nair'], crews: ['Onboarding'], me: 'marco', users });
     const ids = Object.fromEntries(prep.sections.map((s) => [s.id, s.items.map((i) => i.iid)]));
     expect(prep.series).toBeUndefined();
-    expect(ids).toEqual({ carry: [], theyOwe: [9], mine: [10], standards: [14, 16], decisions: [] });
+    // #33: Priya's part of the Tomcat 9 campaign (Payments' ledger).
+    expect(ids).toEqual({ carry: [], theyOwe: [9, 33], mine: [10], standards: [14, 16], decisions: [] });
   });
 
   it('renders the agenda and capture notes', async () => {

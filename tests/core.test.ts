@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { resolveDate } from '../src/lib/dates';
 import { parseLine, parseNotes } from '../src/lib/parser';
-import { getMarker, setMarker } from '../src/lib/model';
+import { LABEL_DEFS, getMarker, setMarker } from '../src/lib/model';
 import { GitLab } from '../src/lib/gitlab';
 import { Service } from '../src/lib/service';
 import { createFakeGitLab, seedDb } from '../src/lib/demo';
@@ -108,7 +108,7 @@ describe('service against fake GitLab', () => {
 
   it('bootstraps labels', async () => {
     const { svc } = await setup(false);
-    expect(svc.missingLabels.length).toBe(4);
+    expect(svc.missingLabels.length).toBe(LABEL_DEFS.length);
     await svc.ensureLabels();
     await svc.init();
     expect(svc.missingLabels).toEqual([]);
@@ -152,5 +152,38 @@ describe('service against fake GitLab', () => {
     const upd = await svc.nudge(it0, 'any update?', 3);
     expect(fake.db.notes[`11:${it0.iid}`].filter((n) => !n.system)[0].body).toBe('@jonas.weber any update?');
     expect(upd!.due! > today).toBe(true);
+  });
+});
+
+describe('connecting', () => {
+  it('says which setting is wrong when a project is not found', async () => {
+    const fake = createFakeGitLab(seedDb('2026-11-26'));
+    const gl = new GitLab('https://gitlab.demo.local', 't', fake.fetch);
+    const svc = new Service(gl, { ...demoSettings, followupsProject: 'arch-pilot-marco/follow-ups' });
+    await expect(svc.init()).rejects.toThrow(
+      'Follow-ups project "arch-pilot-marco/follow-ups" wasn\'t found on https://gitlab.demo.local. Use its full path as in its URL',
+    );
+    await expect(new Service(gl, { ...demoSettings, followupsProject: ' ' }).init()).rejects.toThrow('Follow-ups project is empty');
+  });
+});
+
+describe('settings in the browser', () => {
+  it('keeps the real GitLab settings when the demo is tried, and offers them again', async () => {
+    const store = new Map<string, string>();
+    (globalThis as unknown as { localStorage: Storage }).localStorage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, v),
+      removeItem: (k: string) => void store.delete(k),
+      clear: () => store.clear(),
+      key: () => null,
+      length: 0,
+    };
+    const { saveSettings, loadSettings, loadRealSettings, defaultSettings } = await import('../src/lib/settings');
+    const real = { ...defaultSettings, baseUrl: 'https://gitlab.com', token: 'glpat-x', followupsProject: 'arch-pilot-marco/follow-ups' };
+    saveSettings(real);
+    saveSettings({ ...demoSettings });
+    expect(loadSettings().demo).toBe(true);
+    expect(loadRealSettings()).toMatchObject({ baseUrl: 'https://gitlab.com', followupsProject: 'arch-pilot-marco/follow-ups', demo: false });
+    delete (globalThis as { localStorage?: Storage }).localStorage;
   });
 });

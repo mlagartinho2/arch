@@ -134,11 +134,11 @@ export function Prepare({ preset }: { preset?: PrepPreset }) {
             />
           </div>
         </label>
-        {svc.settings.crews.length > 0 && (
+        {svc.crews().length > 0 && (
           <label>
             Teams in the room <span className="muted">(adds their open adoption issues)</span>
             <div className="crew-picks">
-              {svc.settings.crews.map((c) => (
+              {svc.crews().map((c) => (
                 <label key={c.name} className="crew-row">
                   <input
                     type="checkbox"

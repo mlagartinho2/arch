@@ -1,7 +1,7 @@
 # Arch: Product & Technical Specification
 
 > Audience: engineers and AI coding agents extending this codebase.
-> Status: v0.4.1 (2026-11-27: browser tests with Playwright; v0.4: full-screen editors built on GitLab Everything's Markdown editor, read-only quick look; see §15 Changelog). This document describes **what exists today**. §12 lists known gaps and §13 a prioritized enhancement backlog.
+> Status: v0.6 (2026-12-04: component updates: version grid and update campaigns checked against the code; v0.5: decentral and cross-cutting topics, team × topic matrix, campaigns; v0.4.3: Mermaid diagrams are drawn in the page; v0.4.2: Quick add and the nudge message use the editor; v0.4.1: browser tests with Playwright; v0.4: full-screen editors built on GitLab Everything's Markdown editor, read-only quick look; see §15 Changelog). This document describes **what exists today**. §12 lists known gaps and §13 a prioritized enhancement backlog.
 > Keep this file current: any change to behaviour, data contracts or architecture must update the matching section in the same change.
 
 ---
@@ -112,6 +112,12 @@ TypeScript is `strict` with `noUnusedLocals` and `noUnusedParameters`. There is 
 | `src/editor/meetingPreview.ts` | Preview of meeting notes with Arch lines as cards |
 | `src/editor/diff.ts`, `tables.ts` | Line diff (with collapsed unchanged runs) and Markdown table model, from GitLab Everything |
 | `src/editor/MarkdownEditor.tsx` | React wrapper around one CodeMirror view |
+| `src/editor/LineEditor.tsx` | One-line editor for Quick add: Arch suggestions and highlighting, Enter submits |
+| `src/lib/topics.ts` | topics.yml (`parseTopicsYaml`), topic labels, the team × topic matrix (`matrixCell`), campaigns (`campaignView`, issue texts), rounds |
+| `scripts/seed-test-gitlab.mjs` | Builds a made-up test setup on a real GitLab (GitLab.com Free works): follow-ups and standards projects, topics.yml, team subgroups with build files. Idempotent; `--dry-run`. `npm run seed:test-gitlab -- --group <path>` |
+| `src/lib/components.ts` | Component updates: version comparison, status against a baseline, reading pom.xml and build.gradle(.kts), the baseline in topics.yml, campaign targets and exceptions |
+| `src/components/Topics.tsx` | Portfolio, topic page, team matrix, campaign page, new campaign, the item's Topics field |
+| `src/editor/diagrams.ts` | Draws ` ```mermaid ` blocks in `MarkdownView` (Mermaid loaded on first use, sanitised SVG, cache) |
 | `src/editor/parts.tsx` | Shared editor UI: preferences, toolbar and menus, side-panel tabs, diff view, `MarkdownView` (sanitised), scroll sync, save shortcut, banner |
 | `src/editor/drafts.ts` | Per-document drafts in localStorage |
 | `src/components/SettingsView.tsx` | Settings form, connection test, demo switch |
@@ -141,10 +147,16 @@ Issues (meetings, actions, decisions, adoptions) live in **one GitLab project**,
 | `fu::action` | Action / follow-up | `#d9534f` |
 | `fu::decision` | Decision record | `#5cb85c` |
 | `fu::adoption` | One team adopting one version of one standard | `#8e44ad` |
+| `fu::campaign` | A campaign or initiative that every concerned team has to act on (§8.10) | `#c0392b` |
+| `fu::campaign-team` | One team's part of a campaign; an **action** for kind resolution | `#e67e22` |
+| `topic::<id>` | The item's **lead** topic (one per item; scoped) | GitLab's default |
+| `topic:<id>` | A **related** topic (any number) | GitLab's default |
+| `severity::<critical\|high\|medium\|low>` | Severity of a campaign and its team issues | GitLab's default |
 
 - Scoped labels (`::`) make these mutually exclusive on Premium/Ultimate. On Free they are plain labels; the code never relies on the exclusivity.
-- **Kind resolution** (`model.kindOf`) checks labels in priority order meeting > adoption > decision > action. Issues carrying none of these labels are ignored by the app.
+- **Kind resolution** (`model.kindOf`) checks labels in priority order meeting > campaign > campaign-team (→ action) > adoption > decision > action. Issues carrying none of these labels are ignored by the app.
 - v0.3 removed `fu::standard` and the `fu-std::*` labels (issue-based standards, never used against a real GitLab). Old labels are left alone; issues carrying only them are ignored.
+- Topic and severity labels are not in `LABEL_DEFS`: GitLab creates a label the first time an issue gets it. `topics.withTopics` replaces an item's topic labels; `topics.itemTopics` reads them.
 - `LABEL_DEFS` in `model.ts` is the single source for label names, colours and descriptions. On connect, `Service.init()` computes `missingLabels`; the UI shows a banner whose button calls `ensureLabels()`.
 
 ### 3.2 Hidden markers in issue descriptions
@@ -159,6 +171,14 @@ The format is `<!-- fu:<key>=<value> -->`, each on its own line. The value must 
 | `ver` | version, e.g. `2.0` | adoption issues | Which version the team adopts |
 | `team` | URI-encoded team name | adoption issues | Which team |
 | `outcome` | `superseded` or `dropped` | closed adoption issues | Closed **without** adopting. A closed adoption issue without it counts as adopted (`isAdopted`) |
+| `campaign` | campaign issue IID | team issues of a campaign | Which campaign |
+| `team` | URI-encoded team name | team issues of a campaign (as on adoption issues) | Which team |
+| `outcome` | `not-affected` | closed team issues of a campaign | The campaign didn't concern the team; closed without it = fixed |
+| `severity` | `critical` … `low` | campaign issues | Severity (also a label) |
+| `link` | URI-encoded URL | campaign issues | Reference link (advisory, ADR, announcement); also shown as `**Reference:**` in the text |
+| `check` | `<java\|spring-boot\|tomcat>:<minimum>`, e.g. `spring-boot:3.5` | update campaign issues | What every component has to meet (§8.11) |
+| `components` | URI-encoded, comma-separated project paths | team issues of an update campaign | The team's components in the campaign |
+| `exceptions` | URI-encoded `path@YYYY-MM-DD,…` | team issues of an update campaign | Components allowed to stay below the target until the date |
 
 Items created from a meeting also get a human-readable first line, `From meeting #N`, and a GitLab issue link (`POST /issues/:iid/links`, `link_type: relates_to`; failures are silently ignored).
 
@@ -474,7 +494,7 @@ Besides creating items, notes (and Quick add) can update existing ones by issue 
 - **Routing:** location hash `#/<view>`, where `View = focus | mine | waiting | decisions | standards | meetings | capture | settings`, plus `#/item/<iid>` for an item full screen (deep-linkable; the view underneath stays what it was, so browser Back returns to the list). Settings render in the setup layout, not the shell.
 - **Nav:** a "+ Meeting notes" button and the views, including **Prepare meeting** (always opens an empty Prepare screen). Badges show: Focus = overdue + due today (accent colour); Mine; Waiting; Standards = open adoption issues. **Standards** in the nav always opens the catalog (it resets any preset).
 - **Top bar:** view title, **Quick add**, refresh button and busy spinner. The missing-labels banner appears under it.
-- **Quick add:** the same syntax as one line. An update line (`parseUpdate`, §6.4) is tried first. It is applied with no meeting reference after validation, and a toast shows its summary. Otherwise `parseLine` runs; if the text doesn't parse, it is retried as `TODO: <text>`, so any text becomes an action for me. A preview pops up under the input. Enter applies or creates and opens the item; Esc clears.
+- **Quick add:** the same syntax as one line. An update line (`parseUpdate`, §6.4) is tried first. It is applied with no meeting reference after validation, and a toast shows its summary. Otherwise `parseLine` runs; if the text doesn't parse, it is retried as `TODO: <text>`, so any text becomes an action for me. A preview pops up under the input, and flags an `@user` GitLab doesn't know. Enter applies or creates and opens the item (or accepts the open suggestion); Esc closes the suggestions, then clears. The field is the one-line editor (`editor/LineEditor.tsx`, §8.9): the meeting-notes suggestions (`/` lines, `@` people, `#` items, `due:` dates) and highlighting in a single line; pasted line breaks become spaces.
 - **Keyboard:** `/` focuses Quick add; `n` opens Capture; `p` opens an empty Prepare screen. With a quick look open: `↑`/`↓` move through the list it was opened from, `Enter` opens the item full screen, `E` opens it editing the description, `C` opens it in the comment box, `Esc` closes. On a row, `Space` opens the quick look and `Enter` (or a double-click) the full screen. Shortcuts are ignored while typing (inputs, text areas and CodeMirror) and while a full-screen editor is open; the keys that open an editor are `preventDefault`ed so they are not typed into it.
 - **`ctx.openItem(item, list?)`** opens the quick look; `list` (IIDs) sets the ↑/↓ and ←/→ order. **`ctx.openFull(iid, focus?)`** opens `#/item/<iid>`, `focus` = `'desc' | 'comment'`.
 - **`ctx.prepare(preset?)`** opens Prepare pre-filled with `{ title?, attendees?, crews? }`. The screen is re-mounted (keyed) on every call, so it never keeps stale state from an earlier preparation.
@@ -516,7 +536,7 @@ Opens on the right (overlay below 1100 px) when a row is clicked. It **only read
 
 `#/item/<iid>`; an item that isn't loaded is fetched (`Service.fetch`), and a non-Arch issue shows a message.
 
-- **Top bar:** ← back (to the view underneath; `Esc`), kind tag, `project#iid`, open/closed pill, ←/→ previous/next in the list it was opened from (also the arrow keys), Open in GitLab, **Nudge…** (open actions assigned to someone else: a popover with the message; posts the comment and pushes the follow-up 3 days), **Mark done / Mark adopted / Close** or Reopen.
+- **Top bar:** ← back (to the view underneath; `Esc`), kind tag, `project#iid`, open/closed pill, ←/→ previous/next in the list it was opened from (also the arrow keys), Open in GitLab, **Nudge…** (open actions assigned to someone else: a popover with the message in the compact editor, as in the comment box, `Ctrl/⌘+Enter` sends; posts the comment and pushes the follow-up 3 days), **Mark done / Mark adopted / Close** or Reopen.
 - **Title** (renames on blur or Enter) and a property line: Owner (`#users` datalist; Enter reassigns; an unknown username is refused with a toast), Follow-up chip, From <meeting>, Created by … · N days ago.
 - **Meeting:** Outcomes (`ItemList`) with "Prepare next session →", and "Also updated: …" from `### Updated`. **Standard to write:** a banner with "Draft this standard →".
 - **Description card:** read mode renders the description (task ticks save at once, as in the quick look; `#123` opens that item). **Edit** (or double-click, or `E` from the quick look) switches to the editor: Write / Preview / Changes, status ("Unsaved changes · draft kept HH:MM"), Cancel (inline confirmation when there are changes), Save (`Ctrl/⌘+S`, also outside the text). Markers are hidden while editing and re-attached on save (`lib/markers.ts`).
@@ -623,6 +643,14 @@ Without a standards repository in Settings the screen only links to Settings. Ot
 
 ### 8.9 The editor (`src/editor/`, ported from GitLab Everything)
 
+**Which fields use it** (keep to this when adding a field):
+- Text that ends up as Markdown in GitLab (a description, a comment, a note, a nudge, meeting notes, a standard) uses the editor: full screen for long texts (meeting notes, descriptions, standards), the compact variant (compact toolbar, no line numbers, `Ctrl/⌘+Enter` submits) for short ones (comments, the nudge message).
+- A one-line field that takes Arch's capture syntax (Quick add) uses `LineEditor`: the same suggestions and highlighting, Enter submits.
+- Configuration (Settings: categories, teams; Prepare's "Other topics" list) and plain one-line fields (titles, owners, dates) stay ordinary inputs.
+- Fields designed in the Topics mockups follow the same rule: campaign and initiative descriptions, exception reasons, "Not affected" reasons and campaign nudges use the editor.
+- A popover holding an editor must not close when a suggestion is picked: `Popover` ignores clicks on elements that are no longer in the page (the suggestion list is removed on mousedown).
+
+
 The editor core is copied from GitLab Everything's wiki editor (`src/wiki/editor/*`, `src/lib/markdown/render.ts`, `src/lib/wiki/{checks,diff,tables}.ts`) and adapted; it is not a shared package. When fixing a bug in one, check the other.
 
 - **CodeMirror 6** with Markdown, history, search panel (`Ctrl/⌘+F`, `Ctrl/⌘+H`), bracket matching and closing, multiple cursors, active-line highlight, lint gutter, optional line numbers and wrapping. The theme uses Arch's CSS variables (light and dark).
@@ -632,18 +660,73 @@ The editor core is copied from GitLab Everything's wiki editor (`src/wiki/editor
 - **Highlighting** (`ArchKnowledge`): Arch keywords at line start (meeting notes only), `@mentions` (red wavy for users GitLab doesn't know), `#refs` (struck through when a finished action, red when unknown), `due:` tokens (red when unreadable).
 - **Checks** run 400 ms after typing and show in the gutter, as underlines and in the Checks tab: heading jumps, duplicate headings, missing space after `#`, links/images without target or text, `javascript:` links, `<script>`, table rows with the wrong cell count, unclosed code blocks; plus the mode's own checks (§8.4, §8.8).
 - **Views:** Write, Split (preview scrolls with the source and back, "Scroll together"), Preview, Changes (line diff, unchanged runs collapsed with 3 lines of context). View, side panel, wrap, line numbers and scroll sync are remembered per browser.
-- **Rendering** (`markdown.ts`): a GitLab Flavored Markdown subset: headings, emphasis, strikethrough, highlight, inline and fenced code, tables with alignment, nested and task lists, quotes, GitLab alerts (`> [!NOTE]` …), `<details>`, `[[_TOC_]]`, footnotes, reference links, autolinks, images (http(s) and `data:image` only), `#123` (links to loaded items), `!12`, `@user`, a small set of inline tags. Mermaid and math are shown as code (GitLab renders them). Every top-level block carries `data-line` for scroll sync and task toggles. `MarkdownView` passes the HTML through DOMPurify before it reaches the DOM.
+- **Rendering** (`markdown.ts`): a GitLab Flavored Markdown subset: headings, emphasis, strikethrough, highlight, inline and fenced code, tables with alignment, nested and task lists, quotes, GitLab alerts (`> [!NOTE]` …), `<details>`, `[[_TOC_]]`, footnotes, reference links, autolinks, images (http(s) and `data:image` only), `#123` (links to loaded items), `!12`, `@user`, a small set of inline tags. Math is shown as code (GitLab renders it). Mermaid blocks are drawn (below). Every top-level block carries `data-line` for scroll sync and task toggles. `MarkdownView` passes the HTML through DOMPurify before it reaches the DOM.
+- **Mermaid diagrams** (`diagrams.ts`): a ` ```mermaid ` block is drawn as a diagram wherever Markdown is shown: descriptions, previews, quick look, standards, comments. The renderer emits the block with its source as the fallback; `MarkdownView` then draws it. Mermaid (large) is loaded only when the first diagram appears. It runs with `securityLevel: 'strict'` (no clicks, no HTML in labels) and plain SVG labels, and its SVG goes through DOMPurify (SVG profile, no `foreignObject`, links or scripts). The theme follows the system's light or dark mode. Drawn diagrams are cached by theme and source, so the live preview stays fast; while a diagram's source is broken, the last good drawing stays, dimmed, with Mermaid's message ("Can't draw this diagram: …"), or the source is shown if there was none. **Code** in the block's header shows the source, **Copy** copies it.
 - **Drafts** (`drafts.ts`): unsaved text per document, written 400 ms after a change; dropped on save or discard. A `beforeunload` warning protects unsaved description edits.
+
+### 8.10 Topics (`Topics.tsx`, logic in `lib/topics.ts`)
+
+**Decentral topics** (Architecture, Java, REST services, AI, SRE, DevOps, Test management, Frontends …) each have an SME who drives them across the teams: rounds, standards, initiatives. **Cross-cutting topics** (Vulnerabilities …) are driven with a global view, through campaigns. Everyone sees everything; "My topics" (where I'm SME or deputy) is the default filter.
+
+**`topics.yml`** (path `settings.topicsFile`, default `topics.yml`, in the standards repository; read-only in Arch, changed through a merge request; read by `Service.loadTopics()` on connect and on ↻, never throws: problems are listed in a banner):
+
+```yaml
+topics:
+  - { id: java, name: Java, kind: decentral, sme: lukas.brunner, deputy: priya.nair, categories: [java], round: Java round, every: 14 }
+  - { id: vulnerabilities, name: Vulnerabilities, kind: cross-cutting, sme: daniel.frei, categories: [security] }
+teams:
+  - name: Payments
+    group: platform/crew-payments     # one GitLab group per team: its projects are the team's components
+    contacts: { java: priya.nair, vulnerabilities: priya.nair }
+```
+
+- `id`: lower-case letters, digits, dashes; used in labels. `categories`: standards categories that belong to the topic (adoption issues of those standards count for it). `round`: meetings whose title starts with it are the topic's rounds; `every`: days between rounds (next round = last + every, not before today).
+- When topics.yml lists teams, they replace the teams in Settings everywhere (`Service.crews(category)`: adoption cycles, Prepare); the usual responsible person for a standard is the team's contact for the topic owning its category.
+- Items get topics as labels (§3.1): one **lead** topic and any **related** ones; the lead person is the assignee. Items created in a meeting whose title is a topic's round get that topic as lead (`captureMeeting(..., topicId)`; Capture shows "Java round: new items get the topic").
+
+**Screens** (hash routes; the Topics nav group shows Portfolio, Team matrix and my topics):
+- `#/topics`, **Portfolio**: counts (overdue across topics, rounds in the next 7 days, open campaigns, teams late on something), one card per topic (SME, next round, overdue, initiatives; for cross-cutting: open campaigns, teams late, next deadline), All / My topics. Without topics.yml: the example file, Copy, and a link to create it in GitLab.
+- `#/topics/<id>`, **topic page**: SME, deputy, contacts; **+ Initiative** (decentral) or **+ Campaign** (cross-cutting); Prepare the round (attendees = SME, deputy, contacts); the round; backlog (open actions with the topic); initiatives/campaigns it leads and those it's related to; decisions; its standards with adoption per team; each team's contact and matrix cell.
+- `#/matrix`, **team × topic**: rows are teams, columns topics. A cell is what the team still owes the topic (`topics.owed`): open adoption issues for standards in the topic's categories, and open campaign issues with the topic as lead or related. ✓ nothing open · N open, on time · N late · — no contact and nothing owed. Status / Contacts, Copy as table (Markdown). A cell opens its items, with **Remind** for the late ones.
+- `#/topics/<id>/campaign/<iid>`, **campaign**: severity, deadline, topics, lead, reference; "x of y teams fixed · n late · m not affected"; per team: responsible, issue (quick look), status, due, last update, **Fixed** (optional note) / **Not affected** (reason required) / Reopen; **Remind late teams**; the text every team got.
+- `#/topics/<id>/new-campaign`, **new campaign** (or initiative): title, severity, deadline, reference link, related topics, lead person (default: the SME), description in the editor (§8.9), teams with their contact (the team's contact for the lead topic, else for a related one; editable). **Create** (`Service.createCampaign`) makes one `fu::campaign` issue assigned to the lead and one `fu::campaign-team` issue per team, assigned to its contact, with the shared text, the team's components (projects of its group, `GET /groups/:path/projects`) as a checklist, the topic and severity labels, the deadline as due date, and a link to the campaign; then lists the teams in the campaign issue.
+- **Remind** (`Service.remind`) posts a comment mentioning the assignee and, unlike Nudge, keeps the due date: a deadline stays a deadline.
+- Item full screen: a **Topics** field (lead + related, saved as labels) and, on campaign issues, a link to the campaign. Quick look shows both read-only.
+
+### 8.11 Component updates (`lib/components.ts`, `Topics.tsx`)
+
+A topic with a **`baseline`** in topics.yml (in the demo: *Component updates*, cross-cutting) tracks the Java, Spring Boot and Tomcat version of every component. A component is a project in a team's GitLab group (§8.10).
+
+```yaml
+  - id: updates
+    name: Component updates
+    kind: cross-cutting
+    sme: marco
+    standard: supported-versions     # optional: the standard that explains it
+    baseline:
+      java: { minimum: "21", latest: "25", allowed: [{ version: "17", until: 2027-03-31 }] }
+      spring-boot: { minimum: "3.5", latest: "4.0", note: latest patch within 60 days }
+      tomcat: { minimum: "10.1", latest: "11.0", note: standalone (WAR) only }
+```
+
+- topics.yml is read with YAML's failsafe schema, so every value is text: `3.10` stays 3.10.
+- **Reading** (`Service.scanComponents`): for every project of every team group (`GET /groups/:path/projects`), `pom.xml`, else `build.gradle.kts`, else `build.gradle`, on the default branch (`GET …/repository/files/:path/raw`); a project with only `package.json` is a Node component; at most 6 at a time. `parsePom`: Spring Boot from the `spring-boot-starter-parent` / `spring-boot-dependencies` parent, an imported `spring-boot-dependencies` BOM or `spring-boot.version`; Java from `java.version`, `maven.compiler.release/target/source` (`1.8` → 8); Tomcat from `tomcat.version` or an `org.apache.tomcat*` dependency; `${…}` resolved from `<properties>`; `<packaging>war`. `parseGradle`: the `org.springframework.boot` plugin, the Java toolchain / `sourceCompatibility` / `jvmToolchain`, `tomcat.version`, the `war` plugin. Root build file only. The reading is kept in the browser (`arch.components.v1`, by GitLab URL) and done again when a page needs it and the last one is older than 12 hours, or on **Read again**. Arch is browser-only, so there is no nightly reading.
+- **Status** of a version (`versionStatus`): *current* (≥ `latest`), *behind, allowed* (≥ `minimum`), *exception* (an `allowed` line until its date), *below baseline*, *unknown*; *n/a* where it doesn't apply: no Java build, Spring Boot not used, Tomcat in a JAR (embedded, follows Spring Boot). A component's status is its worst.
+- **Topic page**: the baseline (with *Propose a change*: topics.yml in GitLab), counts (current of the Java components, behind, below the baseline in N teams), its open update campaigns, and the **grid**: component (link to its build file), team, one column per technology, status; filters by team, technology and status (with a technology, the status is that technology's); select components → **Start campaign for these N** with a target (default: the technology filtered by, else the first one a selected component is below).
+- **Update campaign** (`#/topics/<id>/new-campaign?check=<tech>:<min>&components=<paths>`): as §8.10, but only the teams of the chosen components, each team issue lists only its components and says how it is checked; the campaign issue carries `check`, team issues `components`.
+- **Following the code** (`Service.syncUpdateCampaigns`, after every reading): a team issue whose components all meet the target (or have an exception that hasn't expired) is closed with a comment; a closed one where a component doesn't is reopened with a comment ("Reopened by Arch: x is on Tomcat 9.0.90 (needs Tomcat 10.1 or later)"). Issues marked not affected are left alone; a component that wasn't read decides nothing. The campaign page lists each component with its version and *Verified* / *Below target* / *Exception until* / *Not read*, and **Approve exception…** (date and reason, `Service.approveException`, a comment on the team issue).
 
 ## 9. Settings & browser storage
 
 | localStorage key | Content |
 |---|---|
 | `arch.settings.v1` | `Settings` JSON |
+| `arch.settings.real.v1` | The last settings saved for a real GitLab (not the demo). Leaving the demo fills Settings from them; without them the GitLab fields start empty. The dev server always uses port 5173 (`strictPort`), since settings are kept per address |
 | `arch.capture-draft.v1` | In-progress meeting notes: `{ title, date, attendees, notes, base?, at? }` (`base` = the agenda it started from) |
 | `arch.drafts.v1` | Editor drafts by key: `desc:<pid>:<iid>`, `desc:<pid>:<iid>:mine`, `comment:<pid>:<iid>`, `std:<id>`, `std:new` → `{ content, base, at, extra? }` |
 | `arch.editor-prefs.v1` | `{ view, side, wrap, lineNumbers, syncScroll }` |
-| `arch.demo-db.v3` | Fake GitLab database (demo mode only). v3 adds seeded comments and a task list; older databases are ignored |
+| `arch.components.v1` | The last reading of the components (§8.11), by GitLab URL: `{ at, components, errors }` |
+| `arch.demo-db.v4` | Fake GitLab database (demo mode only). v4 adds topics.yml, team groups and their projects, topic labels, two campaigns and a Java round; older databases are ignored |
 
 **Legacy migration:** `migrateLegacyStorage()` runs in `main.tsx` before the first render. For each old `loose-ends.*` key it copies the value to the matching `arch.*` key, unless the new key already exists, and then removes the old key.
 
@@ -654,6 +737,7 @@ interface Settings {
   followupsProject: string;   // full path
   standardsProject: string;   // full path, optional (the Standards screen needs it)
   standardsFolder: string;    // default 'standards'; files at <folder>/<category>/<id>.md
+  topicsFile: string;         // default 'topics.yml', in the standards repository (§8.10)
   wikiKind: 'project' | 'group';   // default 'project'
   wikiPath: string;           // '' = the standards project's wiki
   wikiPrefix: string;         // default 'standards'; wiki folder and index page slug
@@ -750,6 +834,11 @@ They run against the built app in demo mode, so they need neither GitLab nor net
 Covered:
 - `meeting.e2e.ts`: capture with attendee chips, the Arch toolbar, `@` completion, card preview, Items tab, status bar and `Ctrl/⌘+S`, then the meeting in Meetings and the issues in "GitLab"; an unknown `@user` (highlight, Checks tab, panel badge, partial save with the failure reported); notes from Prepare (series hint, Changes against the agenda, ticking an agenda item in the preview turns it into DONE and closes the item); the draft surviving a reload, and Cancel discarding it.
 - `items.e2e.ts`: quick look task tick (saved, markers kept); ↑/↓, Enter, ←/→ and Esc; `E` opening the description editor without typing the key, `#` completion, save with markers and history; the edit conflict (Compare, Load their version; Save mine anyway); a comment that pushes the follow-up and closes the action; nudge; deep links and an unknown number.
+- `quickadd.e2e.ts`: `/` focuses Quick add; `@` and `#` suggestions; an action added with owner and date; an unknown `@user` flagged; `DONE #7` closes the item. `items.e2e.ts` also checks that the nudge message is the editor (focus, `#` suggestion, text in the posted comment).
+- `diagrams.e2e.ts`: the demo flowchart in #9 is drawn, with **Code**/**Diagram** to switch to the source and back; a flowchart inserted from `/` is drawn in the editor's preview, and a broken one shows Mermaid's message.
+- `seed.test.mjs` (unit): the test-GitLab seeder against a small in-memory GitLab: what it creates, that a second run and `--dry-run` change nothing, that its topics.yml and build files read without problems, and the message when the top-level group is missing.
+- `updates.e2e.ts`: the version grid (12 components, statuses, filters); selected components start an update campaign (title, teams, one team issue per team with only its components, markers); Read again closes and reopens team issues as the code changes; an approved exception counts.
+- `topics.e2e.ts`: portfolio (My topics by default, all topics, the nav); a topic page; the matrix (a late cell's items, Remind mentions the contact and keeps the date); a campaign (not affected needs a reason, fixed; the counts); a new campaign (issues per chosen team, contact, components, labels); changing an item's topics.
 - `standards.e2e.ts`: a major change with a rule from `/`, the version shown, the body and whole-file diffs, the merge request in "GitLab"; refusal without a changelog note; the banner for another open proposal; a new standard's draft kept when leaving.
 
 Selectors are the ids and `data-*` attributes the screens already have (`#capture`, `#cap-editor`, `#item-screen[data-iid]`, `#desc-save`, `#std-submit`, `[data-view]`, `[data-tab]`, …): keep them stable, or update the tests with them.
@@ -786,7 +875,7 @@ Not covered yet: a real GitLab instance; Firefox and Safari; narrow windows and 
 |---|---|---|
 | L1 | Closed actions and adoption issues older than 90 days are not loaded | By design for speed. Cycles of old versions may look incomplete. A history/search view would need a separate paged query |
 | L2 | Single assignee only | §11.5 |
-| L3 | ~~Descriptions are plain text~~ | Fixed in v0.4: rendered Markdown (§8.9). The renderer is a subset: Mermaid and math are shown as code |
+| L3 | ~~Descriptions are plain text~~ | Fixed in v0.4: rendered Markdown (§8.9). The renderer is a subset: math is shown as code. Mermaid is drawn since v0.4.3 |
 | L4 | Editing a saved meeting's notes doesn't create items | The notes can be edited full screen since v0.4, but new `ACTION:` lines there are just text; new items must be added via Quick add, which isn't linked to the meeting |
 | L5 | Quick-add items have no meeting link | Could offer "attach to meeting" |
 | L6 | No polling or live updates | Manual ↻. The Waiting view can be stale if people close issues in GitLab |
@@ -796,7 +885,7 @@ Not covered yet: a real GitLab instance; Firefox and Safari; narrow windows and 
 | L10 | The PAT lives in localStorage | Acceptable for a personal tool. OAuth (PKCE) would be better for wider use |
 | L11 | ~~`GitLab.projectMembers` is unused~~ | Used since v0.4 by `@` completions. The Owner field and attendee chips still use the `#users` datalist (users seen in loaded items) |
 | L12 | The "overdue" stat tile has no click target | Could filter Focus to overdue only |
-| L13 | Never exercised against a real GitLab instance (browser tests exist since v0.4.1, against the fake) | First real run may surface CORS or permission issues (e.g. `links` API, label creation needs Maintainer) |
+| L13 | Only partly exercised against a real GitLab: connecting to GitLab.com works (2026-12); the rest is being checked in the test group (§13, "Where things stand"). The tests run against the fake | First real run may surface CORS or permission issues (e.g. `links` API, label creation needs Maintainer) |
 | L14 | `tsconfig` includes tests; `vite.config.ts` casts `test` with `as any` | Could switch to `vitest/config` `defineConfig` |
 | L15 | Decision supersession isn't modelled | "We changed our mind" is just a new decision |
 | L16 | Series are matched by title only | Renaming a recurring meeting starts a new series. A `fu:series=<key>` marker would make this explicit |
@@ -813,6 +902,16 @@ Not covered yet: a real GitLab instance; Firefox and Safari; narrow windows and 
 
 Each entry: **goal**, then a sketch of the approach. Effort: S = hours, M = a day or two, L = more.
 
+### Where things stand (keep this current at the end of every session)
+
+*Last updated 2026-12-08, after v0.6 and the GitLab.com test setup.*
+
+- **Built:** everything up to v0.6 (changelog, §15): capture, follow-up, standards with adoption, topics, team matrix, campaigns, component updates. 100 unit tests, 28 browser tests, GitLab CI.
+- **In progress: the first run against a real GitLab (L13).** A test group, `arch-pilot-marco` on GitLab.com (Free), was built with `npm run seed:test-gitlab`. Connecting works: GitLab.com accepts Arch's API calls from `http://localhost:5173` (no CORS problem).
+- **Not yet checked on the real GitLab:** creating labels; capturing a meeting end to end; the standards wiki (project wiki on Free); a merge request for a standard; the teams from topics.yml in Settings; the version grid reading the six test components; an update campaign closing and reopening team issues; Remind and Nudge notifications. Record what fails as new L-items or fix it.
+- **Next, in this order:** (1) finish that real-GitLab check; (2) P1-4, add items to an existing meeting; (3) P1-5, retry failed drafts; (4) P1-1, weekly digest. Then P1b below.
+- **Repository:** `arch-v0.4` holds v0.4 to v0.6 and is to be merged into `main`; new work goes on a branch per feature. `CLAUDE.md` has the working rules.
+
 ### P1: makes daily follow-up better
 
 1. **Weekly digest (M).** A "Prepare digest" view that builds markdown for overdue items, waiting-on-others per person, standards adoption status and decisions made this week. Copy it, or post it as a note on a configurable "weekly digest" issue. A later version could make this a scheduled GitLab CI job using the same `lib/` code in Node.
@@ -824,6 +923,16 @@ Each entry: **goal**, then a sketch of the approach. Effort: S = hours, M = a da
 6a. **Explicit series (S).** Write `<!-- fu:series=<key> -->` on meetings created from Prepare, and let Prepare rename or merge series (L16).
 6b. **Agenda as a pre-meeting issue (S).** Optionally create the upcoming meeting's issue at prep time, in the open state with the agenda, and let Capture fill that issue instead of creating a new one.
 
+### P1b: topics and component updates (left from the v0.5 and v0.6 mockups)
+
+22. **Nightly reading of the build files (M).** A scheduled GitLab CI job, like the wiki sync, that runs `scanComponents` and `syncUpdateCampaigns` in Node with a bot token, so update campaigns follow the code without anyone opening the page.
+23. **More build files (S).** Maven and Gradle sub-modules, Gradle version catalogs (`gradle/libs.versions.toml`) and versions in `gradle.properties`.
+24. **Add to the next round (S).** From a campaign, a late matrix cell or a component: put it on the next round's agenda (Prepare with a preset), as in the mockup.
+25. **Renovate merge requests in the version grid (S).** Open merge requests by the Renovate bot per component, shown next to its versions.
+26. **Exceptions asked for by teams (S).** A team asks for an exception (date and reason) from its issue; the campaign lead approves it in Arch. An expired exception reopens the team's issue with a comment.
+27. **Per-team deadlines (S).** Extend one team's deadline in a campaign (its issue's due date), shown as "extended" on the campaign page.
+28. **Check in with late teams every N days (S, needs 22).** The New campaign option from the mockup: a scheduled reminder on late team issues.
+
 ### P2: richer standards and decisions
 
 7. **ADR export for decisions (M).** "Write ADR" on a decision: a template pre-filled from the decision and its meeting, proposed through the same branch + merge request flow into a configurable `adr/` folder (`NNNN-slug.md`). Generalise `StandardsService.openProposal` into a document-proposal helper.
@@ -834,7 +943,7 @@ Each entry: **goal**, then a sketch of the approach. Effort: S = hours, M = a da
 
 ### P3: platform & scale
 
-12. ~~**Markdown rendering**~~: done in v0.4 with the ported renderer (§8.9). Possible follow-up: GitLab Everything's "Portal / GitLab" renderer switch using `POST /api/v4/markdown`, for Mermaid, math and exact GitLab output.
+12. ~~**Markdown rendering**~~: done in v0.4 with the ported renderer (§8.9). Possible follow-up: GitLab Everything's "Portal / GitLab" renderer switch using `POST /api/v4/markdown`, for math and exact GitLab output (Mermaid is drawn in Arch since v0.4.3).
 13. **Multi-assignee (M)** for Premium instances: model `assignees: GlUser[]`; Waiting groups by each assignee (L2).
 14. **Background refresh (S).** Refetch open items every N minutes while visible (`document.visibilityState`), and on window focus (L6).
 15. **History & search (M).** A paged search across all closed items, using GitLab `search` or `issues?search=` (L1).
@@ -851,7 +960,15 @@ Each entry: **goal**, then a sketch of the approach. Effort: S = hours, M = a da
 
 | Term | Meaning |
 |---|---|
-| Team (crew) | A delivery team that may have to adopt standards; configured in Settings with an optional handle and usual responsible person |
+| Team (crew) | A delivery team; one GitLab group. Listed in topics.yml with a contact per topic, or (without topics.yml) in Settings with an optional handle and usual responsible person |
+| Topic | A decentral subject (Java, REST services …) driven by an SME across the teams, or a cross-cutting one (Vulnerabilities) driven through campaigns |
+| SME | Subject-matter expert who drives a topic: rounds, standards, initiatives |
+| Campaign / initiative | One issue per concerned team, tracked together; "initiative" on decentral topics, "campaign" on cross-cutting ones. Same thing in GitLab |
+| Round | A topic's recurring meeting, matched by title |
+| Remind | A GitLab comment that @-mentions the assignee, without moving the date |
+| Component | A project in a team's GitLab group; for updates, its root pom.xml or build.gradle |
+| Baseline | The supported versions of Java, Spring Boot and Tomcat, per topic in topics.yml |
+| Update campaign | A campaign with a target (`check`) that Arch checks against each component's build file |
 | Follow-up date | The GitLab `due_date` of an action: when Marco should next check on it, not necessarily the assignee's deadline |
 | Waiting on others | An open action or adoption issue assigned to someone other than the current user |
 | Nudge | A GitLab comment that @-mentions the assignee, plus pushing the follow-up date out |
@@ -870,6 +987,10 @@ Each entry: **goal**, then a sketch of the approach. Effort: S = hours, M = a da
 
 | Version | Date | Changes |
 |---|---|---|
+| v0.6 | 2026-12-04 | Component updates (§8.11): baseline in topics.yml; versions read from pom.xml / build.gradle of every team project; version grid with filters; update campaigns from selected components, checked against the code (team issues close and reopen themselves), exceptions with a date. topics.yml read as text (failsafe). Demo: build files and a Tomcat 9 campaign. Unit tests (95) and browser tests (28). |
+| v0.5 | 2026-12-03 | Topics (§8.10): topics.yml with SMEs, teams (one GitLab group each) and contacts; lead and related topics on items; portfolio, topic pages, My topics; team × topic matrix; campaigns and initiatives with one issue per team, components from the team's group, Fixed / Not affected, reminders. Items from a topic's round get the topic. Teams from topics.yml replace the ones in Settings. Demo data v4. Unit tests (88) and browser tests (26). |
+| v0.4.3 | 2026-12-03 | Mermaid diagrams are drawn in the page (descriptions, previews, quick look, standards, comments), in light and dark; Mermaid loads on first use. The demo item #9 has a flowchart. Browser tests (21). |
+| v0.4.2 | 2026-12-03 | Quick add is a one-line editor with the meeting-notes suggestions and highlighting, and flags unknown people. The nudge message uses the compact editor. Rule for which fields use the editor (§8.9). Popovers stay open when an editor suggestion is picked. Browser tests for both (19). |
 | v0.4.1 | 2026-11-27 | Browser tests with Playwright in demo mode (`npm run test:e2e`, `e2e/`): meeting notes, quick look and item full screen, standard editor; fixed date and timezone, page-error guard. GitLab CI/CD pipeline (`.gitlab-ci.yml`) running unit tests, the CI sync build and the browser tests. `@playwright/test` pinned to the version of the CI image. |
 | v0.4 | 2026-11-26 | Full-screen editing everywhere, built on GitLab Everything's CodeMirror editor (ported into `src/editor/`): meeting notes (toolbar with Arch lines, attendee chips, card preview, Items/Outline/Checks/Keys panel, Changes against the agenda), item page `#/item/<iid>` (description editor with conflict-safe save and drafts, comment composer with push/close options, rail with follow-up, links and history), standard editor (Change/Details/Outline/Checks panel, merge request preview, whole-file diff, other-proposal banner). The drawer became a read-only quick look (task ticks save at once; ↑/↓, Enter, E, C). `@` completions use project members; Markdown is rendered and sanitised with DOMPurify. Fake GitLab writes system notes; demo database v3 with comments. New storage keys `arch.drafts.v1`, `arch.editor-prefs.v1`. |
 | v0.3 | 2026-11-26 | **Breaking for standards** (never used against a real GitLab): issue-based standards (`fu::standard`, `fu-std::*`, adoption checklists) replaced by documents in the standards repo (front matter, major.minor versions, changelog, categories), proposed in merge requests, mirrored to a project or group wiki with an index page, with optional per-team adoption cycles as `fu::adoption` issues. Standards screen (catalog, detail, editor, cycle form). `STANDARD:` lines create "Write standard" actions; `ADOPTED #id` closes adoption issues. Settings for wiki, categories, team leads and adoption deadline. Optional CI wiki sync (`npm run build:sync`). Demo database v2. |

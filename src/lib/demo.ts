@@ -2,6 +2,22 @@
 import type { FetchFn, GlIssue, GlNote, GlUser } from './gitlab';
 import { addDays, todayIso } from './dates';
 import { LABEL_DEFS, LABELS, adoptionDescription, adoptionTitle, setMarker } from './model';
+import { campaignDescription, teamIssueDescription, type Severity } from './topics';
+import type { Tech } from './components';
+
+/** Demo flowchart: shows that Mermaid blocks are drawn in Arch, as in GitLab. */
+const GATEWAY_FLOW = [
+  'Cut-over plan:',
+  '',
+  '```mermaid',
+  'flowchart LR',
+  '  A[Callbacks on old gateway] --> B{Contract tests green?}',
+  '  B -->|Yes| C[Route 10% via new gateway]',
+  '  B -->|No| A',
+  '  C --> D[Route 100%]',
+  '  D --> E[Switch off old route]',
+  '```',
+].join('\n');
 import {
   newStandardDoc,
   nextVersion,
@@ -65,7 +81,7 @@ interface Db {
 }
 
 const BASE = 'https://gitlab.demo.local';
-const STORE_KEY = 'arch.demo-db.v3';
+const STORE_KEY = 'arch.demo-db.v4';
 
 const users: GlUser[] = [
   { id: 1, username: 'marco', name: 'Marco' },
@@ -74,7 +90,89 @@ const users: GlUser[] = [
   { id: 4, username: 'sofia.ricci', name: 'Sofia Ricci' },
   { id: 5, username: 'lukas.brunner', name: 'Lukas Brunner' },
   { id: 6, username: 'priya.nair', name: 'Priya Nair' },
+  { id: 7, username: 'daniel.frei', name: 'Daniel Frei' },
+  { id: 8, username: 'elena.meier', name: 'Elena Meier' },
+  { id: 9, username: 'tom.schmid', name: 'Tom Schmid' },
 ];
+
+/** Demo topics.yml: eight decentral topics, one cross-cutting, five teams (one GitLab group each). */
+export const DEMO_TOPICS_YML = `# Topics, their SMEs and each team's contacts. Read by Arch; change it through a merge request.
+topics:
+  - { id: architecture, name: Architecture, kind: decentral, sme: marco, categories: [architecture], round: Architecture Board, every: 14 }
+  - { id: rest, name: REST services, kind: decentral, sme: marco, deputy: jonas.weber, categories: [api], round: API guild, every: 14 }
+  - { id: java, name: Java, kind: decentral, sme: lukas.brunner, deputy: priya.nair, categories: [java], round: Java round, every: 14 }
+  - { id: react, name: Frontends (React), kind: decentral, sme: anna.keller, categories: [react], round: Frontend round, every: 21 }
+  - { id: devops, name: DevOps, kind: decentral, sme: jonas.weber, categories: [devops] }
+  - { id: sre, name: SRE, kind: decentral, sme: sofia.ricci }
+  - { id: ai, name: AI, kind: decentral, sme: priya.nair }
+  - { id: test, name: Test management, kind: decentral, sme: elena.meier }
+  - { id: vulnerabilities, name: Vulnerabilities, kind: cross-cutting, sme: daniel.frei, categories: [security] }
+  - id: updates
+    name: Component updates
+    kind: cross-cutting
+    sme: marco
+    description: Java, Spring Boot and Tomcat versions of every component, against the supported versions.
+    baseline:
+      java: { minimum: "21", latest: "25", allowed: [{ version: "17", until: 2027-03-31 }] }
+      spring-boot: { minimum: "3.5", latest: "4.0", note: latest patch within 60 days }
+      tomcat: { minimum: "10.1", latest: "11.0", note: standalone (WAR) only; embedded follows Spring Boot }
+
+teams:
+  - name: Payments
+    group: platform/crew-payments
+    contacts: { rest: priya.nair, java: priya.nair, react: anna.keller, devops: priya.nair, sre: priya.nair, vulnerabilities: priya.nair, updates: priya.nair }
+  - name: Onboarding
+    group: platform/crew-onboarding
+    contacts: { rest: jonas.weber, java: jonas.weber, react: jonas.weber, devops: jonas.weber, vulnerabilities: jonas.weber, updates: jonas.weber }
+  - name: Data
+    group: platform/crew-data
+    contacts: { rest: sofia.ricci, java: sofia.ricci, devops: sofia.ricci, sre: sofia.ricci, ai: sofia.ricci, vulnerabilities: sofia.ricci, updates: sofia.ricci }
+  - name: Cards
+    group: platform/crew-cards
+    contacts: { rest: anna.keller, java: anna.keller, react: anna.keller, test: elena.meier, vulnerabilities: anna.keller, updates: anna.keller }
+  - name: Lending
+    group: platform/crew-lending
+    contacts: { rest: tom.schmid, java: tom.schmid, devops: tom.schmid, vulnerabilities: tom.schmid, updates: tom.schmid }
+`;
+
+const pom = (o: { boot?: string; java: string; war?: boolean; tomcat?: string }) => `<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+${o.boot ? `  <parent>\n    <groupId>org.springframework.boot</groupId>\n    <artifactId>spring-boot-starter-parent</artifactId>\n    <version>${o.boot}</version>\n  </parent>\n` : ''}  <artifactId>service</artifactId>
+${o.war ? '  <packaging>war</packaging>\n' : ''}  <properties>
+    <java.version>${o.java}</java.version>
+${o.tomcat ? `    <tomcat.version>${o.tomcat}</tomcat.version>\n` : ''}  </properties>
+</project>
+`;
+const gradle = (o: { boot: string; java: string; kts?: boolean }) =>
+  o.kts
+    ? `plugins {\n  java\n  id("org.springframework.boot") version "${o.boot}"\n}\n\njava {\n  toolchain { languageVersion = JavaLanguageVersion.of(${o.java}) }\n}\n`
+    : `plugins {\n  id 'java'\n  id 'org.springframework.boot' version '${o.boot}'\n}\n\njava {\n  sourceCompatibility = '${o.java}'\n}\n`;
+
+/** Build files of the teams' components, by project name. */
+const BUILD_FILES: Record<string, [file: string, content: string]> = {
+  'payments-api': ['pom.xml', pom({ boot: '3.5.3', java: '21' })],
+  'payment-callbacks': ['build.gradle.kts', gradle({ boot: '3.3.5', java: '17', kts: true })],
+  ledger: ['pom.xml', pom({ java: '17', war: true, tomcat: '9.0.85' })],
+  'onboarding-web': ['package.json', '{ "name": "onboarding-web", "dependencies": { "react": "^19.0.0" } }\n'],
+  'kyc-service': ['build.gradle', gradle({ boot: '4.0.1', java: '25' })],
+  'data-pipeline': ['pom.xml', pom({ boot: '3.4.1', java: '21' })],
+  'reporting-api': ['build.gradle', gradle({ boot: '3.5.7', java: '21' })],
+  'cards-api': ['pom.xml', pom({ boot: '4.0.0', java: '25' })],
+  'cards-statements': ['pom.xml', pom({ boot: '3.2.4', java: '17' })],
+  'cards-limits': ['build.gradle.kts', gradle({ boot: '3.5.0', java: '21', kts: true })],
+  'lending-api': ['pom.xml', pom({ boot: '3.3.2', java: '21' })],
+  'loan-calculator': ['pom.xml', pom({ java: '21', war: true, tomcat: '10.1.30' })],
+};
+
+/** Each team's components: the projects in its group. */
+const TEAM_PROJECTS: Record<string, string[]> = {
+  'platform/crew-payments': ['payments-api', 'payment-callbacks', 'ledger'],
+  'platform/crew-onboarding': ['onboarding-web', 'kyc-service'],
+  'platform/crew-data': ['data-pipeline', 'reporting-api'],
+  'platform/crew-cards': ['cards-api', 'cards-statements', 'cards-limits'],
+  'platform/crew-lending': ['lending-api', 'loan-calculator'],
+};
 
 const STD = 12;
 const STD_WEB = `${BASE}/architecture/standards`;
@@ -86,8 +184,11 @@ function emptyDb(): Db {
     projects: [
       { id: 11, path_with_namespace: 'architecture/follow-ups', default_branch: 'main', web_url: `${BASE}/architecture/follow-ups` },
       { id: STD, path_with_namespace: 'architecture/standards', default_branch: 'main', web_url: STD_WEB },
+      ...Object.entries(TEAM_PROJECTS).flatMap(([group, names], g) =>
+        names.map((name, n) => ({ id: 100 + g * 10 + n, path_with_namespace: `${group}/${name}`, default_branch: 'main', web_url: `${BASE}/${group}/${name}` })),
+      ),
     ],
-    groups: [{ id: 20, full_path: 'architecture' }],
+    groups: [{ id: 20, full_path: 'architecture' }, ...Object.keys(TEAM_PROJECTS).map((full_path, n) => ({ id: 30 + n, full_path }))],
     issues: [],
     notes: {},
     labels: { 11: LABEL_DEFS.map((l) => l.name), [STD]: [] },
@@ -224,6 +325,11 @@ export function seedDb(today = todayIso(), opts: { labels?: boolean } = { labels
     return issue;
   };
   const docs = seedStandards(db, today);
+  db.files[`${STD}:main:topics.yml`] = DEMO_TOPICS_YML;
+  for (const p of db.projects) {
+    const f = BUILD_FILES[p.path_with_namespace.split('/').pop()!];
+    if (f) db.files[`${p.id}:main:${f[0]}`] = f[1];
+  }
 
   const m1 = mk({
     title: 'Architecture Board (' + addDays(today, -6) + ')',
@@ -240,12 +346,12 @@ export function seedDb(today = todayIso(), opts: { labels?: boolean } = { labels
     desc: `**Date:** ${addDays(today, -2)}  \n**Attendees:** Jonas, Priya\n\n## Notes\n\nGateway migration status.\n`,
   });
   const from = (m: GlIssue) => (d: string) => setMarker(`From meeting #${m.iid}\n\n${d}`.trim(), 'meeting', String(m.iid));
-  mk({ title: 'Use Kafka for all async domain events', labels: [LABELS.decision], closed: true, ago: 6, desc: from(m1)('RabbitMQ stays only for legacy integrations until 2027.') });
-  mk({ title: 'Public APIs return RFC 7807 problem+json errors', labels: [LABELS.decision], closed: true, ago: 6, desc: from(m1)('') });
+  mk({ title: 'Use Kafka for all async domain events', labels: [LABELS.decision, 'topic::architecture'], closed: true, ago: 6, desc: from(m1)('RabbitMQ stays only for legacy integrations until 2027.') });
+  mk({ title: 'Public APIs return RFC 7807 problem+json errors', labels: [LABELS.decision, 'topic::rest'], closed: true, ago: 6, desc: from(m1)('') });
   mk({ title: 'Payments keeps its own Postgres cluster', labels: [LABELS.decision], closed: true, ago: 2, desc: from(m2)('Revisit when the shared platform DB offers PITR.') });
   mk({
     title: 'Write ADR for Kafka adoption',
-    labels: [LABELS.action],
+    labels: [LABELS.action, 'topic::architecture'],
     assignee: 'marco',
     due: -1,
     ago: 6,
@@ -253,12 +359,12 @@ export function seedDb(today = todayIso(), opts: { labels?: boolean } = { labels
       `## Scope\n\nRecord the decision #${m2.iid + 1} as an ADR before the next board.\n\n- [x] Context and options (Kafka, RabbitMQ, SNS)\n- [ ] Consequences for @sofia.ricci's inventory services\n- [ ] Migration plan for legacy integrations`,
     ),
   });
-  mk({ title: 'Share load-test results of the new gateway', labels: [LABELS.action], assignee: 'jonas.weber', due: -2, ago: 6, desc: from(m1)('') });
-  mk({ title: 'Inventory services still on RabbitMQ', labels: [LABELS.action], assignee: 'sofia.ricci', due: 2, ago: 6, desc: from(m1)('') });
-  mk({ title: 'Migrate payment-callbacks to the new API gateway', labels: [LABELS.action], assignee: 'priya.nair', due: 5, ago: 2, desc: from(m2)('') });
+  mk({ title: 'Share load-test results of the new gateway', labels: [LABELS.action, 'topic::rest', 'topic:sre'], assignee: 'jonas.weber', due: -2, ago: 6, desc: from(m1)('') });
+  mk({ title: 'Inventory services still on RabbitMQ', labels: [LABELS.action, 'topic::architecture'], assignee: 'sofia.ricci', due: 2, ago: 6, desc: from(m1)('') });
+  mk({ title: 'Migrate payment-callbacks to the new API gateway', labels: [LABELS.action, 'topic::rest', 'topic:devops'], assignee: 'priya.nair', due: 5, ago: 2, desc: from(m2)(GATEWAY_FLOW) });
   mk({ title: "Review Priya's gateway migration plan", labels: [LABELS.action], assignee: 'marco', due: 0, ago: 2, desc: from(m2)('') });
   mk({ title: 'Book slot at the next Tech Council for the API guidelines', labels: [LABELS.action], assignee: 'marco', due: 9, ago: 1 });
-  mk({ title: 'Confirm budget for the observability POC', labels: [LABELS.action], assignee: 'lukas.brunner', due: 12, ago: 4 });
+  mk({ title: 'Confirm budget for the observability POC', labels: [LABELS.action, 'topic::sre'], assignee: 'lukas.brunner', due: 12, ago: 4 });
 
   // Adoption cycle for API error format v1.0 (Payments done, Onboarding overdue, Data in progress), and v2.0 of the container baseline.
   const adopt = (doc: StandardDoc, version: string, team: string, handle: string, who: string, due: number, closed = false, ago = 30) =>
@@ -288,6 +394,115 @@ export function seedDb(today = todayIso(), opts: { labels?: boolean } = { labels
   adopt(docs.api11, '1.0', 'Data', '@platform/crew-data', 'sofia.ricci', 10);
   adopt(docs.ops20, '2.0', 'Payments', '@platform/crew-payments', 'priya.nair', 20, false, 2);
   mk({ title: 'Old: document service ownership', labels: [LABELS.action], assignee: 'anna.keller', due: -10, closed: true, ago: 15 });
+
+  // Topics: a Java round, a vulnerability campaign and a Java initiative (each with one issue per team).
+  const java = mk({
+    title: 'Java round (' + addDays(today, -8) + ')',
+    labels: [LABELS.meeting, 'topic::java'],
+    closed: true,
+    ago: 8,
+    desc: `**Date:** ${addDays(today, -8)}  \n**Attendees:** Lukas, Priya, Jonas, Sofia, Anna, Tom\n\n## Notes\n\nJava 21 migration status per team; virtual threads pilot.\n`,
+  });
+  mk({ title: 'Collect Java 21 blockers per team', labels: [LABELS.action, 'topic::java'], assignee: 'lukas.brunner', due: 6, ago: 8, desc: from(java)('') });
+  const campaign = (o: {
+    title: string;
+    lead: string;
+    related: string[];
+    who: string;
+    due: number;
+    ago: number;
+    severity?: string;
+    link?: string;
+    text: string;
+    teams: [team: string, group: string, contact: string, state: 'open' | 'fixed' | 'not-affected', due?: number, components?: string[]][];
+    check?: { tech: Tech; minimum: string };
+  }) => {
+    const labels = [`topic::${o.lead}`, ...o.related.map((r) => `topic:${r}`), ...(o.severity ? [`severity::${o.severity}`] : [])];
+    const parent = mk({
+      title: o.title,
+      labels: [LABELS.campaign, ...labels],
+      assignee: o.who,
+      due: o.due,
+      ago: o.ago,
+      desc: (() => {
+        const d = campaignDescription({ text: o.text, severity: o.severity as Severity | undefined, link: o.link });
+        return o.check ? setMarker(d, 'check', `${o.check.tech}:${o.check.minimum}`) : d;
+      })(),
+    });
+    const list: string[] = [];
+    for (const [team, group, contact, state, due, comps] of o.teams) {
+      const it = mk({
+        title: `${team}: ${o.title}`,
+        labels: [LABELS.campaignTeam, ...labels],
+        assignee: contact,
+        due: due ?? o.due,
+        ago: o.ago,
+        closed: state !== 'open',
+        desc: teamIssueDescription({
+          campaignIid: parent.iid,
+          text: o.text,
+          team,
+          contact,
+          due: addDays(today, due ?? o.due),
+          components: comps ?? TEAM_PROJECTS[group],
+          link: o.link,
+          check: o.check,
+          paths: comps?.map((c) => `${group}/${c}`),
+        }),
+      });
+      if (state === 'not-affected') it.description = setMarker(it.description ?? '', 'outcome', 'not-affected');
+      list.push(`- #${it.iid} ${team} → @${contact}`);
+    }
+    parent.description = `${(parent.description ?? '').trimEnd()}\n\n### Teams\n\n${list.join('\n')}\n`;
+  };
+  campaign({
+    title: 'Upgrade jackson-databind to the patched release',
+    lead: 'vulnerabilities',
+    related: ['java', 'rest'],
+    who: 'daniel.frei',
+    due: -5,
+    ago: 12,
+    severity: 'high',
+    link: 'https://github.com/advisories?query=jackson-databind',
+    text: '## Why\n\nA deserialization flaw in jackson-databind lets crafted JSON run code on the server.\n\n## What to do\n\n- [ ] Upgrade jackson-databind to the patched release in every service\n- [ ] Deploy to production',
+    teams: [
+      ['Payments', 'platform/crew-payments', 'priya.nair', 'fixed'],
+      ['Onboarding', 'platform/crew-onboarding', 'jonas.weber', 'open'],
+      ['Data', 'platform/crew-data', 'sofia.ricci', 'not-affected'],
+      ['Cards', 'platform/crew-cards', 'anna.keller', 'open'],
+      ['Lending', 'platform/crew-lending', 'tom.schmid', 'open', 4],
+    ],
+  });
+  campaign({
+    title: 'Migrate services to Java 21',
+    lead: 'java',
+    related: ['devops'],
+    who: 'lukas.brunner',
+    due: 60,
+    ago: 20,
+    text: '## Why\n\nJava 17 support ends for our runtime images next year.\n\n## What to do\n\n- [ ] Build and test on Java 21\n- [ ] Switch the base image to the Java 21 runtime',
+    teams: [
+      ['Payments', 'platform/crew-payments', 'priya.nair', 'fixed'],
+      ['Onboarding', 'platform/crew-onboarding', 'jonas.weber', 'open'],
+      ['Data', 'platform/crew-data', 'sofia.ricci', 'open'],
+      ['Cards', 'platform/crew-cards', 'anna.keller', 'open', -4],
+      ['Lending', 'platform/crew-lending', 'tom.schmid', 'open'],
+    ],
+  });
+  campaign({
+    title: 'Move WAR apps off Tomcat 9',
+    lead: 'updates',
+    related: ['java', 'devops'],
+    who: 'marco',
+    due: 85,
+    ago: 9,
+    check: { tech: 'tomcat', minimum: '10.1' },
+    text: '## Why\n\nTomcat 9 is out of support for our platform.\n\n## What to do\n\n- [ ] Move standalone (WAR) deployments to Tomcat 10.1 or later (Jakarta EE namespaces)',
+    teams: [
+      ['Payments', 'platform/crew-payments', 'priya.nair', 'open', undefined, ['ledger']],
+      ['Lending', 'platform/crew-lending', 'tom.schmid', 'fixed', undefined, ['loan-calculator']],
+    ],
+  });
   db.seq = 2000;
   db.issues.forEach((i) => (db.notes[`11:${i.iid}`] = []));
   const note = (title: string, who: string, body: string, daysAgo: number, system = false) => {
@@ -401,6 +616,17 @@ export function createFakeGitLab(initial?: Db, persist = false) {
         save();
         return new Response(null, { status: 204 });
       }
+    }
+
+    // ---------- a group's projects (a team's components) ----------
+    if ((m = path.match(/^\/groups\/([^/]+)\/projects$/)) && method === 'GET') {
+      const dec = decodeURIComponent(m[1]);
+      const g = db.groups.find((x) => String(x.id) === dec || x.full_path === dec);
+      if (!g) return json({ message: '404 Group Not Found' }, 404);
+      return page(
+        db.projects.filter((x) => x.path_with_namespace.startsWith(`${g.full_path}/`)).map((x) => ({ ...x, name: x.path_with_namespace.split('/').pop() })),
+        q,
+      );
     }
 
     if (!(m = path.match(/^\/projects\/([^/]+)(\/.*)?$/))) return json({ message: '404 Not Found' }, 404);

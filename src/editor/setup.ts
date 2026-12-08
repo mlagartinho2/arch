@@ -18,7 +18,7 @@ import { COMMANDS, indentList, isListLine, tableStep, type CommandId } from './c
 export const wrapCompartment = new Compartment();
 export const numbersCompartment = new Compartment();
 
-const theme = EditorView.theme({
+export const theme = EditorView.theme({
   '&': { height: '100%', backgroundColor: 'var(--panel)', color: 'var(--ink)', fontSize: '13.5px' },
   '&.cm-focused': { outline: 'none' },
   '.cm-scroller': { fontFamily: 'var(--mono)', lineHeight: '1.7' },
@@ -121,7 +121,7 @@ const KW_CLASS: Record<string, string> = {
   ACTION: 'action', TODO: 'action', AI: 'action', ASK: 'action', DECISION: 'decision', DECIDED: 'decision', STANDARD: 'standard', STD: 'standard',
 };
 
-function archDecorations(know: () => ArchKnowledge | null) {
+export function archDecorations(know: () => ArchKnowledge | null) {
   const mk = (cls: string) => Decoration.mark({ class: cls });
   const build = (view: EditorView): DecorationSet => {
     const k = know();
@@ -138,9 +138,12 @@ function archDecorations(know: () => ArchKnowledge | null) {
             marks.push([m[1].length, m[1].length + m[2].length, `cm-arch-kw cm-arch-${KW_CLASS[m[2].toUpperCase()] ?? 'update'}`]);
           }
         }
+        const head = view.state.selection.main.head;
         for (const m of text.matchAll(/(^|[\s(])@([\w][\w.-]*[\w]|[\w])/g)) {
           const s = m.index! + m[1].length;
-          marks.push([s, s + 1 + m[2].length, k.unknownUser(m[2].toLowerCase()) ? 'cm-arch-mention-bad' : 'cm-arch-mention']);
+          // The name being typed (cursor at its end) isn't flagged until the cursor moves on.
+          const typing = view.hasFocus && head === line.from + s + 1 + m[2].length;
+          marks.push([s, s + 1 + m[2].length, k.unknownUser(m[2].toLowerCase()) && !typing ? 'cm-arch-mention-bad' : 'cm-arch-mention']);
         }
         for (const m of text.matchAll(/(^|[\s([])#(\d+)\b/g)) {
           const s = m.index! + m[1].length;
@@ -168,7 +171,7 @@ function archDecorations(know: () => ArchKnowledge | null) {
       decorations: DecorationSet;
       constructor(view: EditorView) { this.decorations = build(view); }
       update(u: ViewUpdate) {
-        if (u.docChanged || u.viewportChanged || u.transactions.some((tr) => tr.effects.some((e) => e.is(refreshDecorations)))) this.decorations = build(u.view);
+        if (u.docChanged || u.viewportChanged || u.selectionSet || u.focusChanged || u.transactions.some((tr) => tr.effects.some((e) => e.is(refreshDecorations)))) this.decorations = build(u.view);
       }
     },
     { decorations: (v) => v.decorations },

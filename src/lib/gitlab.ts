@@ -97,7 +97,7 @@ export class GitLab {
   private userCache = new Map<string, GlUser | null>();
 
   constructor(
-    private baseUrl: string,
+    public baseUrl: string,
     private token: string,
     private fetchFn: FetchFn = (i, init) => fetch(i, init),
   ) {
@@ -166,6 +166,13 @@ export class GitLab {
     const found = list[0] ?? null;
     this.userCache.set(u, found);
     return found;
+  }
+
+  /** Projects of a group and its subgroups (not archived). */
+  groupProjects(group: string | number) {
+    return this.getAll<GlProject & { name: string; archived?: boolean }>(
+      `/groups/${GitLab.pid(group)}/projects?include_subgroups=true&archived=false&order_by=path&sort=asc`,
+    );
   }
 
   projectMembers(project: string | number, query = '') {

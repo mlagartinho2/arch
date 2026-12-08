@@ -4,3 +4,4 @@ dist-sync
 test-results
 playwright-report
 *.tsbuildinfo
+.DS_Store
