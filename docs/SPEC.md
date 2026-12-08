@@ -885,7 +885,7 @@ Not covered yet: a real GitLab instance; Firefox and Safari; narrow windows and 
 | L10 | The PAT lives in localStorage | Acceptable for a personal tool. OAuth (PKCE) would be better for wider use |
 | L11 | ~~`GitLab.projectMembers` is unused~~ | Used since v0.4 by `@` completions. The Owner field and attendee chips still use the `#users` datalist (users seen in loaded items) |
 | L12 | The "overdue" stat tile has no click target | Could filter Focus to overdue only |
-| L13 | Never exercised against a real GitLab instance (browser tests exist since v0.4.1, against the fake) | First real run may surface CORS or permission issues (e.g. `links` API, label creation needs Maintainer) |
+| L13 | Only partly exercised against a real GitLab: connecting to GitLab.com works (2026-12); the rest is being checked in the test group (§13, "Where things stand"). The tests run against the fake | First real run may surface CORS or permission issues (e.g. `links` API, label creation needs Maintainer) |
 | L14 | `tsconfig` includes tests; `vite.config.ts` casts `test` with `as any` | Could switch to `vitest/config` `defineConfig` |
 | L15 | Decision supersession isn't modelled | "We changed our mind" is just a new decision |
 | L16 | Series are matched by title only | Renaming a recurring meeting starts a new series. A `fu:series=<key>` marker would make this explicit |
@@ -902,6 +902,16 @@ Not covered yet: a real GitLab instance; Firefox and Safari; narrow windows and 
 
 Each entry: **goal**, then a sketch of the approach. Effort: S = hours, M = a day or two, L = more.
 
+### Where things stand (keep this current at the end of every session)
+
+*Last updated 2026-12-08, after v0.6 and the GitLab.com test setup.*
+
+- **Built:** everything up to v0.6 (changelog, §15): capture, follow-up, standards with adoption, topics, team matrix, campaigns, component updates. 100 unit tests, 28 browser tests, GitLab CI.
+- **In progress: the first run against a real GitLab (L13).** A test group, `arch-pilot-marco` on GitLab.com (Free), was built with `npm run seed:test-gitlab`. Connecting works: GitLab.com accepts Arch's API calls from `http://localhost:5173` (no CORS problem).
+- **Not yet checked on the real GitLab:** creating labels; capturing a meeting end to end; the standards wiki (project wiki on Free); a merge request for a standard; the teams from topics.yml in Settings; the version grid reading the six test components; an update campaign closing and reopening team issues; Remind and Nudge notifications. Record what fails as new L-items or fix it.
+- **Next, in this order:** (1) finish that real-GitLab check; (2) P1-4, add items to an existing meeting; (3) P1-5, retry failed drafts; (4) P1-1, weekly digest. Then P1b below.
+- **Repository:** `arch-v0.4` holds v0.4 to v0.6 and is to be merged into `main`; new work goes on a branch per feature. `CLAUDE.md` has the working rules.
+
 ### P1: makes daily follow-up better
 
 1. **Weekly digest (M).** A "Prepare digest" view that builds markdown for overdue items, waiting-on-others per person, standards adoption status and decisions made this week. Copy it, or post it as a note on a configurable "weekly digest" issue. A later version could make this a scheduled GitLab CI job using the same `lib/` code in Node.
@@ -912,6 +922,16 @@ Each entry: **goal**, then a sketch of the approach. Effort: S = hours, M = a da
 6. **Assignee autocomplete from project members (S).** Partly done in v0.4 (`@` completions in every editor). Still to do: the Owner field and the attendee chips in Prepare and Capture (L11, L17).
 6a. **Explicit series (S).** Write `<!-- fu:series=<key> -->` on meetings created from Prepare, and let Prepare rename or merge series (L16).
 6b. **Agenda as a pre-meeting issue (S).** Optionally create the upcoming meeting's issue at prep time, in the open state with the agenda, and let Capture fill that issue instead of creating a new one.
+
+### P1b: topics and component updates (left from the v0.5 and v0.6 mockups)
+
+22. **Nightly reading of the build files (M).** A scheduled GitLab CI job, like the wiki sync, that runs `scanComponents` and `syncUpdateCampaigns` in Node with a bot token, so update campaigns follow the code without anyone opening the page.
+23. **More build files (S).** Maven and Gradle sub-modules, Gradle version catalogs (`gradle/libs.versions.toml`) and versions in `gradle.properties`.
+24. **Add to the next round (S).** From a campaign, a late matrix cell or a component: put it on the next round's agenda (Prepare with a preset), as in the mockup.
+25. **Renovate merge requests in the version grid (S).** Open merge requests by the Renovate bot per component, shown next to its versions.
+26. **Exceptions asked for by teams (S).** A team asks for an exception (date and reason) from its issue; the campaign lead approves it in Arch. An expired exception reopens the team's issue with a comment.
+27. **Per-team deadlines (S).** Extend one team's deadline in a campaign (its issue's due date), shown as "extended" on the campaign page.
+28. **Check in with late teams every N days (S, needs 22).** The New campaign option from the mockup: a scheduled reminder on late team issues.
 
 ### P2: richer standards and decisions
 
