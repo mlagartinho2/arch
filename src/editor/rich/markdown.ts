@@ -27,13 +27,12 @@ class Unsupported extends Error {}
 
 /** Markdown in a block's source that rich text would lose or change: keep the block as Markdown. */
 const RAW_SOURCE = [
-  /^\s*>\s*\[!\w+\]/m, // GitLab alerts (callouts)
   /\[\[_TOC_\]\]|\[TOC\]/i,
   /\[\^[^\]]+\]/, // footnotes
   /\$`|^\s*\$\$/m, // math
   /==[^=\s][^=]*==/, // highlight (Arch's renderer)
   /^\s*:{3,}/m,
-  /<\/?(details|summary|div|kbd|sup|sub|mark|ins|u|span|table|img|a)\b/i,
+  /<\/?(div|kbd|sup|sub|mark|ins|u|span|table|img|a)\b/i,
 ];
 
 const alignOf = (t: Token) => {
@@ -73,6 +72,11 @@ function inline(tokens: Token[] | null): Node[] {
 }
 
 const TASK = /^\[([ xX])\](?:\s+|$)/;
+const ALERT = /^\[!(note|tip|important|warning|caution)\]([^\n]*)(?:\n|$)/i;
+const DETAILS_OPEN = /^\s*<details(\s+open)?\s*>\s*\n\s*<summary>([^<\n]*)<\/summary>\s*$/i;
+const DETAILS_CLOSE = /^\s*<\/details>\s*$/i;
+const unescapeHtml = (t: string) => t.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
+const escapeHtml = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 /** Converts tokens[i] (an opening token or a single block token) and returns the node and the index after it. */
 function block(tokens: Token[], i: number): [Node, number] {
@@ -82,7 +86,22 @@ function block(tokens: Token[], i: number): [Node, number] {
   switch (t.type) {
     case 'paragraph_open': return [S.nodes.paragraph.create(null, inline(tokens[i + 1].children)), i + 3];
     case 'heading_open': return [S.nodes.heading.create({ level: Number(t.tag.slice(1)) }, inline(tokens[i + 1].children)), i + 3];
-    case 'blockquote_open': { const end = until('blockquote_close'); return [S.nodes.blockquote.create(null, children(i + 1, end)), end + 1]; }
+    case 'blockquote_open': {
+      const end = until('blockquote_close');
+      // A GitLab alert: "[!NOTE]" alone on the quote's first line.
+      const first = tokens[i + 2];
+      const alert = tokens[i + 1]?.type === 'paragraph_open' && first?.type === 'inline' ? ALERT.exec(first.content) : null;
+      if (alert) {
+        if (alert[2].trim()) throw new Unsupported('alert title');
+        const rest = first.content.slice(alert[0].length);
+        const body: Node[] = [];
+        if (rest.trim()) body.push(S.nodes.paragraph.create(null, inline(md.parseInline(rest, {})[0]?.children ?? [])));
+        body.push(...children(i + 4, end));
+        if (!body.length) body.push(S.nodes.paragraph.create());
+        return [S.nodes.callout.create({ kind: alert[1].toLowerCase() }, body), end + 1];
+      }
+      return [S.nodes.blockquote.create(null, children(i + 1, end)), end + 1];
+    }
     case 'bullet_list_open': case 'ordered_list_open': {
       const end = until(t.type.replace('_open', '_close'));
       const items = children(i + 1, end);
@@ -143,6 +162,9 @@ function cellParagraphs(content: Node[]): Node[] {
   return paras.map((p) => S.nodes.paragraph.create(null, p));
 }
 
+/** A top-level block: its source lines and tokens; a collapsible section also has the blocks inside it. */
+interface Span { from: number; to: number; start: number; end: number; inner?: Span[]; open?: boolean; summary?: string }
+
 const raw = (src: string) => S.nodes.md_raw.create(null, src ? S.text(src) : null);
 
 /** Reads Markdown into a rich text document, remembering where each block came from. */
@@ -151,7 +173,7 @@ export function parseMarkdown(text: string): { doc: Node; source: RichSource } {
   const lines = src.split('\n');
   const tokens = md.parse(src, {});
   // Top-level blocks with their source lines.
-  const spans: { from: number; to: number; start: number; end: number }[] = [];
+  const spans: Span[] = [];
   for (let i = 0; i < tokens.length; i++) {
     const t = tokens[i];
     if (t.level !== 0 || t.nesting === -1 || !t.map) continue;
@@ -160,8 +182,30 @@ export function parseMarkdown(text: string): { doc: Node; source: RichSource } {
     spans.push({ from: t.map[0], to: t.map[1], start: i, end: j + 1 });
     i = j;
   }
+  // A collapsible section is three or more top-level blocks: <details><summary>, the Markdown inside, </details>.
+  const grouped: Span[] = [];
+  for (let k = 0; k < spans.length; k++) {
+    const s = spans[k];
+    const open = tokens[s.start].type === 'html_block' ? DETAILS_OPEN.exec(tokens[s.start].content.trimEnd()) : null;
+    if (open) {
+      let close = -1;
+      for (let j = k + 1; j < spans.length; j++) {
+        const t = tokens[spans[j].start];
+        if (t.type === 'html_block' && /<details/i.test(t.content)) break;
+        if (t.type === 'html_block' && DETAILS_CLOSE.test(t.content)) { close = j; break; }
+      }
+      if (close > k + 1) {
+        grouped.push({ from: s.from, to: spans[close].to, start: s.start, end: spans[close].end, inner: spans.slice(k + 1, close), open: Boolean(open[1]), summary: unescapeHtml(open[2].trim()) });
+        k = close;
+        continue;
+      }
+    }
+    grouped.push(s);
+  }
+  spans.length = 0;
+  spans.push(...grouped);
   // Lines that no block covers (reference definitions, for example) become Markdown blocks of their own.
-  const all: { from: number; to: number; start?: number; end?: number }[] = [];
+  const all: (Span | { from: number; to: number; start?: undefined; inner?: undefined })[] = [];
   let line = 0;
   const gapBlocks = (to: number) => {
     let k = line;
@@ -184,15 +228,19 @@ export function parseMarkdown(text: string): { doc: Node; source: RichSource } {
     while (to > s.from + 1 && !lines[to - 1].trim()) to--;
     const own = lines.slice(s.from, to).join('\n');
     let node: Node;
-    if (s.start === undefined || RAW_SOURCE.some((r) => r.test(own))) node = raw(own);
+    const ownOf = (x: { from: number; to: number }) => lines.slice(x.from, x.to).join('\n');
+    if (s.start === undefined || (s.inner ? s.inner.some((x) => RAW_SOURCE.some((r) => r.test(ownOf(x)))) : RAW_SOURCE.some((r) => r.test(own)))) node = raw(own);
     else {
       try {
-        const [n] = block(tokens, s.start);
+        const n = s.inner
+          ? S.nodes.details.create({ open: s.open }, [S.nodes.details_summary.create(null, s.summary ? S.text(s.summary) : null), ...s.inner.map((x) => block(tokens, x.start)[0])])
+          : block(tokens, s.start)[0];
         if (n.isInline) throw new Unsupported('inline');
         // A reference link ([text][ref]) would turn into an inline link: keep the block as written.
         let links = 0;
         n.descendants((d) => { if (d.isText && d.marks.some((m) => m.type === S.marks.link)) links++; });
         if (links && !/\]\(|<https?:/.test(own)) throw new Unsupported('reference link');
+        if (n.type === S.nodes.details && n.childCount < 2) throw new Unsupported('empty details');
         node = n;
       } catch (e) {
         if (!(e instanceof Unsupported)) throw e;
@@ -322,6 +370,16 @@ export function serializeBlock(node: Node): string {
     case 'heading': return `${'#'.repeat(node.attrs.level)} ${serializeInline(node).replace(/\\\n/g, ' ').trim()}`;
     case 'blockquote': return blocks(node).split('\n').map((l) => (l ? `> ${l}` : '>')).join('\n');
     case 'horizontal_rule': return '---';
+    case 'callout': {
+      const body = blocks(node).trim();
+      return [`> [!${String(node.attrs.kind).toUpperCase()}]`, ...(body ? body.split('\n').map((l) => (l ? `> ${l}` : '>')) : [])].join('\n');
+    }
+    case 'details': {
+      const inner: string[] = [];
+      node.forEach((c, _o, i) => { if (i) inner.push(serializeBlock(c)); });
+      const body = inner.filter((t) => t.trim()).join('\n\n');
+      return `<details${node.attrs.open ? ' open' : ''}>\n<summary>${escapeHtml(node.firstChild!.textContent)}</summary>\n\n${body}\n\n</details>`;
+    }
     case 'md_raw': return node.textContent;
     case 'code_block': {
       const text = node.textContent;

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Node } from 'prosemirror-model';
 import { EditorState, TextSelection, type Transaction } from 'prosemirror-state';
-import { normalizeTables, TABLE_OPS, toggleList } from '../src/editor/rich/commands';
+import { exitBox, insertCallout, normalizeTables, RICH_COMMANDS, summaryEnter, TABLE_OPS, toggleList } from '../src/editor/rich/commands';
 import { markdownFragment, parseMarkdown, serializeMarkdown, escapeText } from '../src/editor/rich/markdown';
 import { richSchema as S } from '../src/editor/rich/schema';
 
@@ -40,7 +40,9 @@ describe('rich text: reading and writing Markdown', () => {
     const { doc } = parseMarkdown(SAMPLE);
     const raws: string[] = [];
     doc.forEach((n) => { if (n.type.name === 'md_raw') raws.push(n.textContent); });
-    expect(raws).toEqual(['> [!NOTE]\n> Decision expected at the board.', '[ref]: https://example.com']);
+    expect(raws).toEqual(['[ref]: https://example.com']);
+    expect(parseMarkdown('> [!NOTE] Custom title\n> x').doc.firstChild!.type.name).toBe('md_raw');
+    expect(parseMarkdown('<details><summary>S</summary>inline</details>').doc.firstChild!.type.name).toBe('md_raw');
     expect(parseMarkdown('Text with a footnote[^1].').doc.firstChild!.type.name).toBe('md_raw');
     expect(parseMarkdown('See [the docs][ref].\n\n[ref]: https://x.org').doc.firstChild!.type.name).toBe('md_raw');
     expect(parseMarkdown('Press <kbd>Ctrl</kbd>').doc.firstChild!.type.name).toBe('md_raw');
@@ -149,6 +151,46 @@ describe('rich text: table bar and lists', () => {
     expect(md(s.doc)).toBe('- [ ] a\n- [ ] b');
     expect(md(run(s, toggleList('ol')).doc)).toBe('1. a\n2. b');
     expect(md(run(stateAt('plain', 'plain'), toggleList('task')).doc)).toBe('- [ ] plain');
+  });
+});
+
+describe('rich text: callouts and collapsible sections', () => {
+  it('reads an alert as a callout and writes it back', () => {
+    const { doc } = parseMarkdown('> [!WARNING]\n> Mind the **gap**.\n>\n> - one');
+    const c = doc.firstChild!;
+    expect(c.type.name).toBe('callout');
+    expect(c.attrs.kind).toBe('warning');
+    expect(c.childCount).toBe(2);
+    expect(serializeMarkdown(doc)).toBe('> [!WARNING]\n> Mind the **gap**.\n>\n> - one');
+  });
+
+  it('reads <details> with Markdown inside as a section with a summary', () => {
+    const text = '<details>\n<summary>Why &lt;not&gt; Kafka</summary>\n\nBecause *reasons*.\n\n- a\n\n</details>';
+    const { doc, source } = parseMarkdown(text);
+    const d = doc.firstChild!;
+    expect(d.type.name).toBe('details');
+    expect(d.firstChild!.textContent).toBe('Why <not> Kafka');
+    expect(d.childCount).toBe(3);
+    expect(serializeMarkdown(doc, source)).toBe(text);
+    expect(serializeMarkdown(doc)).toBe('<details>\n<summary>Why &lt;not&gt; Kafka</summary>\n\nBecause _reasons_.\n\n- a\n\n</details>');
+  });
+
+  it('changes the kind of the callout holding the cursor, and Ctrl+Enter leaves the box', () => {
+    const w = run(stateAt('> [!TIP]\n> Check first.', 'Check'), insertCallout('warning'));
+    expect(md(w.doc)).toBe('> [!WARNING]\n> Check first.');
+    const out = run(w, exitBox);
+    expect(out.doc.childCount).toBe(2);
+    expect(out.selection.$from.depth).toBe(1);
+  });
+
+  it('Enter in a summary moves into the section body', () => {
+    const s = run(stateAt('<details>\n<summary>Why</summary>\n\nBecause.\n\n</details>', 'Why'), summaryEnter);
+    expect(s.selection.$from.parent.type.name).toBe('paragraph');
+  });
+
+  it('a rule keyword is written in bold capitals', () => {
+    const s = run(stateAt('Teams', 'Teams'), RICH_COMMANDS.must);
+    expect(md(s.doc)).toContain('**MUST**');
   });
 });
 

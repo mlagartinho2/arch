@@ -40,6 +40,23 @@ const nodes: Record<string, NodeSpec> = {
     parseDOM: [{ tag: 'pre.rich-raw', preserveWhitespace: 'full' }],
     toDOM: () => ['pre', { class: 'rich-raw', title: 'Markdown that rich text can’t show. It is saved exactly as written.' }, 0],
   },
+  /** A GitLab alert: `> [!NOTE]` … (note, tip, important, warning, caution). */
+  callout: {
+    content: 'block+', group: 'block', defining: true, attrs: { kind: { default: 'note' }, ...bid },
+    parseDOM: [{ tag: 'div.alert', getAttrs: (d) => ({ kind: /alert-(note|tip|important|warning|caution)/.exec((d as HTMLElement).className)?.[1] ?? 'note' }), contentElement: (d) => (d as HTMLElement).querySelector(':scope > .alert-body') ?? d }],
+    toDOM: (n) => ['div', { class: `alert alert-${n.attrs.kind}` }, ['div', { class: 'alert-body' }, 0]],
+  },
+  /** A collapsible section: `<details><summary>…</summary>` with Markdown inside. */
+  details: {
+    content: 'details_summary block+', group: 'block', defining: true, attrs: { open: { default: false }, ...bid },
+    parseDOM: [{ tag: 'details', getAttrs: (d) => ({ open: (d as HTMLElement).hasAttribute('open') }) }],
+    toDOM: () => ['div', { class: 'rich-details' }, 0],
+  },
+  details_summary: {
+    content: 'text*', marks: '', defining: true,
+    parseDOM: [{ tag: 'summary' }],
+    toDOM: () => ['div', { class: 'rich-summary' }, 0],
+  },
   bullet_list: {
     content: 'list_item+', group: 'block', attrs: { tight: { default: true }, ...bid },
     parseDOM: [{ tag: 'ul' }], toDOM: () => ['ul', 0],

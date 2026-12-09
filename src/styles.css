@@ -653,6 +653,28 @@ button.danger { background: var(--err); color: #fff; font-weight: 600; }
 .rich-suggest .det { margin-left: auto; color: var(--ink-3); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rich-link { position: absolute; z-index: 30; display: flex; gap: 6px; align-items: center; background: var(--panel); border: 1px solid var(--line); box-shadow: var(--shadow); border-radius: 8px; padding: 6px; }
 .rich-link input { width: 280px; }
+.rich-link-pop { position: absolute; z-index: 25; display: flex; gap: 6px; align-items: center; background: var(--panel); border: 1px solid var(--line); box-shadow: var(--shadow); border-radius: 8px; padding: 4px 6px 4px 10px; font-size: 12.5px; max-width: 460px; }
+.rich-link-pop a { color: var(--meeting); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Callouts, collapsible sections and code blocks in rich text (v0.11) */
+.rich-ed .alert { margin: 0 0 0.9em; }
+.rich-ed .alert-t select { border: 0; background: transparent; color: inherit; font: inherit; font-weight: 700; padding: 0 2px; width: auto; cursor: pointer; }
+.rich-ed .alert-body > :last-child { margin-bottom: 0; }
+.rich-ed .rich-details { border: 1px solid var(--line); border-radius: 8px; padding: 7px 14px; background: var(--panel); margin: 0 0 0.9em; }
+.rich-ed .rich-details > :last-child { margin-bottom: 0; }
+.rich-ed .rich-summary { font-weight: 600; margin-bottom: 6px; }
+.rich-ed .rich-summary::before { content: '▸ '; color: var(--ink-3); }
+.rich-ed .rich-codeblock { border: 1px solid var(--line); border-radius: 9px; background: var(--sunken); margin: 0 0 0.9em; overflow: hidden; }
+.rich-ed .rich-code-h { display: flex; align-items: center; padding: 3px 8px; border-bottom: 1px solid var(--line); }
+.rich-ed .rich-code-h select { border: 0; background: transparent; color: var(--ink-3); font: 11.5px var(--mono); width: auto; padding: 0; cursor: pointer; }
+.rich-ed .rich-codeblock pre.rich-code { border: 0; border-radius: 0; margin: 0; font-variant-ligatures: none; }
+.rich-ed .rich-codeblock pre.rich-code::before { display: none; }
+.rich-ed .rich-diagram { border-top: 1px solid var(--line); background: var(--panel); white-space: normal; }
+.rich-ed .rich-diagram .code { border: 0; margin: 0; }
+.composer .rich-host { height: 140px; min-height: 0; }
+.composer.big .rich-host { height: 320px; }
+.composer .rich-ed { padding: 10px 14px 20px; }
+.ed-src .rich-host { height: auto; flex: 1; min-height: 0; }
+.ed-src .rich-ed { max-width: 820px; margin: 0 auto; padding: 22px clamp(16px, 3vw, 40px) 120px; }
 .ed-card .ed-diff { padding: 14px 18px; }
 .ed-card .ed-diff .diff-h h3 { font-size: 13px; }
 .desc-read { padding: 14px 18px; cursor: text; }

@@ -16,15 +16,42 @@ import { EditorState, Plugin, PluginKey, TextSelection, type Command } from 'pro
 import { Decoration, DecorationSet, EditorView, type NodeView } from 'prosemirror-view';
 import { isInTable, tableEditing } from 'prosemirror-tables';
 import { dueTokens, slashFor, type EditorMode, type ItemRef, type Person } from '../completions';
+import { renderDiagrams } from '../diagrams';
+import { CODE_LANGS } from '../parts';
 import type { ArchKnowledge } from '../setup';
-import { codeBlock, exitBlock, insertTable, liftListItem, normalizeTables, RICH_COMMANDS, setHeading, sinkListItem, TABLE_OPS, tableTab, toggleList, toggleQuote, type RichTableOp } from './commands';
+import { CALLOUTS, codeBlock, exitBlock, exitBox, insertSection, insertTable, liftListItem, normalizeTables, RICH_COMMANDS, setHeading, sinkListItem, summaryEnter, TABLE_OPS, tableTab, toggleList, toggleQuote, type RichTableOp } from './commands';
 import { markdownFragment, parseMarkdown, serializeMarkdown, type RichSource } from './markdown';
 import { richSchema as S } from './schema';
+
+const SAFE_URL = /^(https?:|mailto:)/i;
+
+/** The link around a collapsed cursor: its range and address. */
+function linkAround(state: EditorState): { from: number; to: number; href: string } | null {
+  const { selection } = state;
+  if (!selection.empty) return null;
+  const $p = selection.$from;
+  const mark = [...($p.nodeAfter?.marks ?? []), ...($p.nodeBefore?.marks ?? [])].find((m) => m.type === S.marks.link);
+  if (!mark) return null;
+  const start = $p.start(), pos = $p.pos;
+  let runFrom = -1, runTo = -1;
+  let found: { from: number; to: number } | null = null;
+  const check = () => { if (!found && runFrom >= 0 && runFrom <= pos && runTo >= pos) found = { from: runFrom, to: runTo }; };
+  $p.parent.forEach((child, offset) => {
+    const a = start + offset, b = a + child.nodeSize;
+    if (child.marks.some((m) => m.eq(mark))) { if (runFrom < 0 || a !== runTo) { check(); runFrom = a; } runTo = b; }
+    else { check(); runFrom = -1; }
+  });
+  check();
+  const f = found as { from: number; to: number } | null;
+  return f ? { ...f, href: mark.attrs.href as string } : null;
+}
 
 export interface RichHandle {
   /** Runs a toolbar command; false when rich text has no such command. */
   run: (id: string) => boolean;
   insertTable: (cols: number, rows: number) => void;
+  /** A standard section ("## Heading" and its paragraph). */
+  insertSection: (heading: string, text: string) => void;
   tableOp: (op: RichTableOp) => boolean;
   codeBlock: (lang: string) => void;
   /** Replaces the whole text. */
@@ -95,6 +122,112 @@ class ListItemView implements NodeView {
   }
   stopEvent(e: Event) { return e.target === this.box; }
   ignoreMutation(m: MutationRecord | { type: 'selection'; target: globalThis.Node }) { return m.target === this.box; }
+}
+
+/* ---------- callouts: a menu to change the kind ---------- */
+
+const CALLOUT_LABEL: Record<string, string> = { note: 'ⓘ Note', tip: '✦ Tip', important: '❖ Important', warning: '⚠ Warning', caution: '⛔ Caution' };
+
+class CalloutView implements NodeView {
+  dom: HTMLElement;
+  contentDOM: HTMLElement;
+  private pick: HTMLSelectElement;
+  constructor(private node: Node, view: EditorView, getPos: () => number | undefined) {
+    this.dom = document.createElement('div');
+    const head = document.createElement('div');
+    head.className = 'alert-t';
+    head.contentEditable = 'false';
+    this.pick = document.createElement('select');
+    this.pick.setAttribute('aria-label', 'Callout kind');
+    this.pick.title = 'Change the kind of callout';
+    for (const k of CALLOUTS) { const o = document.createElement('option'); o.value = k; o.textContent = CALLOUT_LABEL[k]; this.pick.appendChild(o); }
+    this.pick.addEventListener('change', () => {
+      const pos = getPos();
+      if (pos !== undefined) view.dispatch(view.state.tr.setNodeMarkup(pos, undefined, { ...this.node.attrs, kind: this.pick.value }));
+      view.focus();
+    });
+    head.appendChild(this.pick);
+    this.contentDOM = document.createElement('div');
+    this.contentDOM.className = 'alert-body';
+    this.dom.append(head, this.contentDOM);
+    this.sync();
+  }
+  private sync() { this.dom.className = `alert alert-${this.node.attrs.kind}`; this.pick.value = this.node.attrs.kind; }
+  update(node: Node) { if (node.type !== this.node.type) return false; this.node = node; this.sync(); return true; }
+  stopEvent(e: Event) { return e.target === this.pick; }
+  ignoreMutation(m: MutationRecord | { type: 'selection'; target: globalThis.Node }) { return !this.contentDOM.contains(m.target); }
+}
+
+/* ---------- code blocks: a language menu, and Mermaid drawn under its code ---------- */
+
+class CodeBlockView implements NodeView {
+  dom: HTMLElement;
+  contentDOM: HTMLElement;
+  private pick: HTMLSelectElement;
+  private diagram: HTMLElement;
+  private timer = 0;
+  constructor(private node: Node, view: EditorView, getPos: () => number | undefined) {
+    this.dom = document.createElement('div');
+    this.dom.className = 'rich-codeblock';
+    const head = document.createElement('div');
+    head.className = 'rich-code-h';
+    head.contentEditable = 'false';
+    this.pick = document.createElement('select');
+    this.pick.setAttribute('aria-label', 'Code language');
+    this.pick.addEventListener('change', () => {
+      const pos = getPos();
+      if (pos !== undefined) view.dispatch(view.state.tr.setNodeMarkup(pos, undefined, { ...this.node.attrs, language: this.pick.value === 'plaintext' ? '' : this.pick.value }));
+      view.focus();
+    });
+    head.appendChild(this.pick);
+    const pre = document.createElement('pre');
+    pre.className = 'rich-code';
+    this.contentDOM = document.createElement('code');
+    pre.appendChild(this.contentDOM);
+    this.diagram = document.createElement('div');
+    this.diagram.className = 'rich-diagram';
+    this.diagram.contentEditable = 'false';
+    this.dom.append(head, pre, this.diagram);
+    this.sync(true);
+  }
+  private sync(force = false, before?: Node) {
+    const lang = this.node.attrs.language || 'plaintext';
+    const langs = CODE_LANGS.includes(lang) || lang === 'mermaid' ? [...CODE_LANGS, 'mermaid'] : [...CODE_LANGS, 'mermaid', lang];
+    if (this.pick.options.length !== langs.length) {
+      this.pick.replaceChildren(...langs.map((l) => { const o = document.createElement('option'); o.value = l; o.textContent = l; return o; }));
+    }
+    this.pick.value = lang;
+    const mermaid = lang === 'mermaid';
+    this.diagram.hidden = !mermaid;
+    if (mermaid && (force || !before || before.textContent !== this.node.textContent || before.attrs.language !== 'mermaid')) {
+      clearTimeout(this.timer);
+      this.timer = window.setTimeout(() => this.draw(), force ? 0 : 400);
+    }
+  }
+  /** renderDiagrams draws a fresh `[data-diagram]` block; the last good drawing stays while the source is broken. */
+  private draw() {
+    const block = document.createElement('div');
+    block.className = 'code diagram';
+    block.dataset.diagram = 'mermaid';
+    const out = document.createElement('div');
+    out.className = 'diagram-out';
+    const pre = document.createElement('pre');
+    pre.hidden = true;
+    pre.textContent = this.node.textContent;
+    block.append(out, pre);
+    this.diagram.replaceChildren(block);
+    renderDiagrams(this.diagram);
+  }
+  update(node: Node) {
+    if (node.type !== this.node.type) return false;
+    const before = this.node;
+    this.node = node;
+    this.sync(false, before);
+    return true;
+  }
+  stopEvent(e: Event) { return !this.contentDOM.contains(e.target as globalThis.Node); }
+  ignoreMutation(m: MutationRecord | { type: 'selection'; target: globalThis.Node }) { return !this.contentDOM.contains(m.target); }
+  destroy() { clearTimeout(this.timer); }
 }
 
 /* ---------- Markdown shortcuts while typing ---------- */
@@ -263,9 +396,9 @@ const RichEditor = forwardRef<RichHandle, Props>(function RichEditor(p, ref) {
       'Mod-Shift-8': toggleList('ul'), 'Mod-Shift-7': toggleList('ol'), 'Mod-Shift-9': toggleList('task'), 'Mod-Shift-.': toggleQuote,
       'Mod-k': () => { openLink(); return true; },
       'Mod-s': () => { latest.current.onSave?.(); return true; },
-      'Mod-Enter': chainCommands(exitBlock, () => { latest.current.onSave?.(); return true; }),
+      'Mod-Enter': chainCommands(exitBlock, exitBox, () => { latest.current.onSave?.(); return true; }),
       'Shift-Enter': chainCommands(exitBlock, (s, d) => { if (d) d(s.tr.replaceSelectionWith(S.nodes.hard_break.create()).scrollIntoView()); return true; }),
-      Enter: chainCommands(newlineInCode, splitListItem(S.nodes.list_item), createParagraphNear, liftEmptyBlock, splitBlock),
+      Enter: chainCommands(summaryEnter, newlineInCode, splitListItem(S.nodes.list_item), createParagraphNear, liftEmptyBlock, splitBlock),
       Tab: chainCommands(tableTab(1), sinkListItem(S.nodes.list_item)),
       'Shift-Tab': chainCommands(tableTab(-1), liftListItem(S.nodes.list_item)),
       ...Object.fromEntries([0, 1, 2, 3, 4, 5, 6].map((n) => [`Mod-Alt-${n}`, setHeading(n)])),
@@ -300,7 +433,18 @@ const RichEditor = forwardRef<RichHandle, Props>(function RichEditor(p, ref) {
     });
     const v = new EditorView(mount.current!, {
       state,
-      nodeViews: { list_item: (n, vw, gp) => new ListItemView(n, vw, gp) },
+      nodeViews: {
+        list_item: (n, vw, gp) => new ListItemView(n, vw, gp),
+        callout: (n, vw, gp) => new CalloutView(n, vw, gp),
+        code_block: (n, vw, gp) => new CodeBlockView(n, vw, gp),
+      },
+      handleClick: (vw, pos, e) => {
+        // Ctrl/⌘+click opens a link.
+        if (!(e.metaKey || e.ctrlKey)) return false;
+        const href = vw.state.doc.resolve(pos).marks().find((m) => m.type === S.marks.link)?.attrs.href;
+        if (href && SAFE_URL.test(href)) { window.open(href, '_blank', 'noopener,noreferrer'); return true; }
+        return false;
+      },
       attributes: (s) => ({
         class: `md rich-ed${s.doc.childCount === 1 && s.doc.firstChild!.type === S.nodes.paragraph && !s.doc.firstChild!.childCount ? ' is-empty' : ''}`,
         'data-placeholder': latest.current.placeholder,
@@ -414,6 +558,7 @@ const RichEditor = forwardRef<RichHandle, Props>(function RichEditor(p, ref) {
     },
     insertTable: (cols, rows) => { const v = view.current; if (v) { insertTable(cols, rows)(v.state, v.dispatch); v.focus(); } },
     tableOp: (op) => { const v = view.current; if (!v) return false; const ok = TABLE_OPS[op](v.state, v.dispatch, v); v.focus(); return ok; },
+    insertSection: (h, t) => { const v = view.current; if (v) { insertSection(h, t)(v.state, v.dispatch); v.focus(); } },
     codeBlock: (lang) => { const v = view.current; if (v) { codeBlock(lang)(v.state, v.dispatch); v.focus(); } },
     setText: (text) => {
       const v = view.current;
@@ -453,6 +598,8 @@ const RichEditor = forwardRef<RichHandle, Props>(function RichEditor(p, ref) {
     }
   }
   const pop = match && choices.length ? at(match.from) : null;
+  const around = v && !link && !pop ? linkAround(v.state) : null;
+  const aroundAt = around ? at(around.from) : null;
   const linkAt = link ? at(link.from) : null;
   const op = (o: RichTableOp) => (e: MouseEvent) => { e.preventDefault(); const vw = view.current; if (vw) { TABLE_OPS[o](vw.state, vw.dispatch, vw); vw.focus(); } };
   const TB = ({ o, label, title }: { o: RichTableOp; label: string; title: string }) => (
@@ -483,6 +630,15 @@ const RichEditor = forwardRef<RichHandle, Props>(function RichEditor(p, ref) {
               <span className="lbl">{c.label}</span>{c.detail && <span className="det">{c.detail}</span>}
             </div>
           ))}
+        </div>
+      )}
+      {around && aroundAt && (
+        <div className="rich-link-pop" style={{ top: aroundAt.top + 4, left: aroundAt.left }} onMouseDown={(e) => e.preventDefault()}>
+          {SAFE_URL.test(around.href)
+            ? <a href={around.href} target="_blank" rel="noopener noreferrer" title={`Open ${around.href}`}>{around.href.replace(/^https?:\/\//, '').slice(0, 48)}{around.href.length > 56 ? '…' : ''} ↗</a>
+            : <span className="muted">{around.href}</span>}
+          <button type="button" className="ghost xs" onClick={() => setLink(around)}>Edit</button>
+          <button type="button" className="ghost xs" onClick={() => { const vw = view.current; if (vw) { vw.dispatch(vw.state.tr.removeMark(around.from, around.to, S.marks.link)); vw.focus(); } }}>Remove</button>
         </div>
       )}
       {link && linkAt && (

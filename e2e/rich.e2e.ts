@@ -12,11 +12,11 @@ test.describe('rich text descriptions', () => {
     await page.keyboard.insertText(BODY);
     await page.locator('#desc-mode button', { hasText: 'Rich text' }).click();
     const ed = page.locator('#desc-rich .ProseMirror');
-    await expect(ed.locator('pre.rich-raw')).toContainText('[!NOTE]');
+    await expect(ed.locator('.alert.alert-note')).toContainText('A callout stays Markdown.');
     await expect(page.locator('#desc-card [data-view="preview"]')).toHaveCount(0);
 
     // Markdown shortcuts at the end: a heading, a task with a mention picked from the list, bold.
-    await ed.locator('pre.rich-raw').click();
+    await ed.locator('.alert-body p').click();
     await page.keyboard.press('ControlOrMeta+End');
     await page.keyboard.press('ControlOrMeta+Enter');
     await page.keyboard.type('## Plan');
@@ -83,10 +83,59 @@ test.describe('rich text descriptions', () => {
     await paste({ 'text/html': '<table><tr><td>Team</td><td>Score</td></tr><tr><td>Cards</td><td>12</td></tr></table>', 'text/plain': 'Team\tScore\nCards\t12' });
     await expect(ed.locator('th', { hasText: 'Team' })).toBeVisible();
     await page.keyboard.press('ControlOrMeta+End');
+    await page.keyboard.press('ArrowDown'); // from the last cell to the gap after the table
     await paste({ 'text/plain': '### Pasted\n\n- **bold** item' });
     await expect(ed.locator('h3', { hasText: 'Pasted' })).toBeVisible();
     await page.locator('#desc-save').click();
     await expect(toast(page).first()).toHaveText('Description saved');
     expect((await demo.issue(8)).description).toBe('From meeting #1\n\n| Team | Score |\n| --- | --- |\n| Cards | 12 |\n\n### Pasted\n\n- **bold** item\n<!-- fu:meeting=1 -->\n');
+  });
+
+  test('callouts, collapsible sections, code blocks and links are real boxes; untouched ones stay as written', async ({ page, demo }) => {
+    const body = '> [!NOTE]\n> Check first.\n\n<details>\n<summary>Why</summary>\n\nBecause.\n\n</details>\n\n```\nlet a = 1\n```\n\nSee [docs](https://example.com/docs).';
+    await page.goto('/#/item/8');
+    await page.locator('#desc-edit').click();
+    await page.locator('#desc-editor .cm-content').click();
+    await page.keyboard.press('ControlOrMeta+A');
+    await page.keyboard.insertText(body);
+    await page.locator('#desc-mode button', { hasText: 'Rich text' }).click();
+    const ed = page.locator('#desc-rich .ProseMirror');
+
+    await ed.locator('.alert .alert-t select').selectOption('warning');
+    await expect(ed.locator('.alert.alert-warning')).toBeVisible();
+    await expect(ed.locator('.rich-summary')).toHaveText('Why');
+    await ed.locator('.rich-code-h select').selectOption('typescript');
+
+    await ed.locator('a', { hasText: 'docs' }).click();
+    await expect(page.locator('.rich-link-pop')).toContainText('example.com/docs');
+    await page.locator('.rich-link-pop button', { hasText: 'Remove' }).click();
+    await expect(ed.locator('a')).toHaveCount(0);
+
+    await page.locator('#desc-save').click();
+    await expect(toast(page).first()).toHaveText('Description saved');
+    expect((await demo.issue(8)).description).toBe('> [!WARNING]\n> Check first.\n\n<details>\n<summary>Why</summary>\n\nBecause.\n\n</details>\n\n```typescript\nlet a = 1\n```\n\nSee docs.\n<!-- fu:meeting=1 -->\n');
+  });
+
+  test('comments and standards can be written in rich text', async ({ page, demo }) => {
+    await page.goto('/#/item/8');
+    await page.locator('#comment-mode button', { hasText: 'Rich text' }).click();
+    await page.locator('#comment-rich .ProseMirror').click();
+    await page.keyboard.type('Looks **done** ');
+    await page.keyboard.press('ControlOrMeta+Enter');
+    await expect.poll(async () => (await demo.notes(8)).map((n) => n.body.trim())).toContain('Looks **done**');
+
+    await page.goto('/');
+    await page.locator('.nav-item', { hasText: 'Standards' }).click();
+    await page.locator('.row', { hasText: 'Container image baseline' }).click();
+    await page.getByRole('button', { name: 'Propose change' }).click();
+    await expect(page.locator('#std-rich .ProseMirror')).toBeVisible(); // the choice is shared with descriptions
+    await page.locator('#std-rich .ProseMirror').click();
+    await page.keyboard.press('ControlOrMeta+End');
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('/must');
+    await page.locator('.rich-suggest [role="option"]', { hasText: 'MUST' }).first().click();
+    await page.keyboard.type('sign images with cosign');
+    await page.locator('#std-mode button', { hasText: 'Markdown' }).click();
+    await expect(page.locator('#std-body .cm-content')).toContainText('**MUST** sign images with cosign');
   });
 });
