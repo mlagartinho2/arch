@@ -2,6 +2,7 @@ import { parseCheck, parseExceptions, type Tech } from './components';
 import type { GlIssue, GlUser } from './gitlab';
 import { updateNote, type UpdateDraft, type UpdateOp } from './parser';
 import { addDays } from './dates';
+import { joinMarkers, splitMarkers } from './markers';
 
 /** GitLab label conventions. Scoped labels (with "::") are mutually exclusive on Premium/Ultimate. */
 export const LABELS = {
@@ -261,4 +262,63 @@ export function meetingUpdates(desc: string): { iid: number; title: string; summ
     if (m) out.push({ iid: Number(m[1]), title: m[2], summary: m[3] });
   }
   return out;
+}
+
+/** What is added to a meeting after it was saved: its notes and the outcome lines (`- #12 Title`, `- #7 Title — done`). */
+export interface MeetingAddition {
+  date: string;
+  notes: string;
+  decisions: string[];
+  actions: string[];
+  updated: string[];
+}
+
+const OUTCOME_SECTIONS: [keyof Pick<MeetingAddition, 'decisions' | 'actions' | 'updated'>, string][] = [
+  ['decisions', 'Decisions'],
+  ['actions', 'Actions'],
+  ['updated', 'Updated'],
+];
+
+/**
+ * A meeting's description with items added after the meeting: the notes go in a `### Added <date>` block at the end
+ * of the Notes (before `## Outcomes`), and each outcome line joins its `### Decisions` / `### Actions` / `### Updated`
+ * list, which is created at the end of the Outcomes when missing. Hidden markers are kept. Pure.
+ */
+export function addToMeetingDescription(desc: string, add: MeetingAddition): string {
+  const { text, markers } = splitMarkers(desc);
+  const L = text.split('\n');
+  let out = L.findIndex((l) => /^## Outcomes\s*$/.test(l));
+  if (add.notes.trim()) {
+    const block = [`### Added ${add.date}`, '', ...add.notes.trim().split('\n'), ''];
+    if (out < 0) L.push('', ...block);
+    else {
+      let at = out;
+      while (at > 0 && !L[at - 1].trim()) at--;
+      L.splice(at, 0, '', ...block.slice(0, -1));
+      out = L.findIndex((l) => /^## Outcomes\s*$/.test(l));
+    }
+  }
+  if (OUTCOME_SECTIONS.some(([k]) => add[k].length)) {
+    if (out < 0) {
+      while (L.length && !L[L.length - 1].trim()) L.pop();
+      L.push('', '## Outcomes');
+      out = L.length - 1;
+    }
+    for (const [k, label] of OUTCOME_SECTIONS) {
+      if (!add[k].length) continue;
+      const h = L.findIndex((l, i) => i > out && l.trim() === `### ${label}`);
+      if (h < 0) {
+        while (L.length && !L[L.length - 1].trim()) L.pop();
+        if (L.length - 1 !== out) L.push('');
+        L.push(`### ${label}`, ...add[k], '');
+        continue;
+      }
+      let end = h + 1;
+      while (end < L.length && !/^#{2,3} /.test(L[end])) end++;
+      let at = end;
+      while (at > h + 1 && !L[at - 1].trim()) at--;
+      L.splice(at, 0, ...add[k]);
+    }
+  }
+  return joinMarkers(L.join('\n'), markers);
 }

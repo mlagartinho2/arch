@@ -2,7 +2,7 @@ import { joinMarkers, splitMarkers, toggleTask } from './markers';
 import { GitLab, GitLabError, type GlProject, type GlUser } from './gitlab';
 import { updateNote, type Draft, type UpdateDraft } from './parser';
 import type { Crew, Settings } from './settings';
-import { LABELS, LABEL_DEFS, setMarker, toItem, type Item } from './model';
+import { addToMeetingDescription, LABELS, LABEL_DEFS, setMarker, toItem, type Item } from './model';
 import { addDays, todayIso } from './dates';
 import { StandardsService } from './standardsService';
 import {
@@ -21,6 +21,7 @@ import {
   campaignDescription,
   parseTopicsYaml,
   teamIssueDescription,
+  itemTopics,
   topicLabels,
   withTopics,
   type Severity,
@@ -314,6 +315,32 @@ export class Service {
       description: `${header}\n\n## Notes\n\n${m.notes.trim()}\n`,
       labels: [LABELS.meeting, ...(topicId ? topicLabels(topicId, []) : [])].join(','),
     });
+    const r = await this.meetingOutcomes(meeting.iid, drafts, updates, topics, onProgress);
+    const outcome = (k: string, label: string) => {
+      const list = r.created.filter((c) => c.kind === k);
+      return list.length ? [`### ${label}`, ...list.map((c) => `- #${c.iid} ${c.title}`), ''] : [];
+    };
+    const outcomes = [
+      '## Outcomes',
+      ...outcome('decision', 'Decisions'),
+      ...outcome('action', 'Actions'),
+      ...(r.updated.length ? ['### Updated', ...r.updated.map((u) => `- #${u.iid} ${u.title} — ${u.summary}`), ''] : []),
+    ].join('\n');
+    await this.gl.updateIssue(pid, meeting.iid, {
+      description: `${meeting.description}\n${outcomes}\n`,
+      state_event: 'close',
+    });
+    return { meetingIid: meeting.iid, ...r };
+  }
+
+  /** Creates the new items of a meeting and applies its updates, linked to it; failures are reported, not thrown. */
+  private async meetingOutcomes(
+    meetingIid: number,
+    drafts: Draft[],
+    updates: UpdateDraft[],
+    topics: TopicChoice | undefined,
+    onProgress?: (msg: string) => void,
+  ) {
     const created: Item[] = [];
     const updated: { iid: number; title: string; summary: string }[] = [];
     const errors: string[] = [];
@@ -321,7 +348,7 @@ export class Service {
     for (const [i, d] of drafts.entries()) {
       onProgress?.(`Creating ${d.type} ${i + 1}/${drafts.length}…`);
       try {
-        created.push(await this.createItem(d, meeting.iid, topics, (w) => warnings.push(w)));
+        created.push(await this.createItem(d, meetingIid, topics, (w) => warnings.push(w)));
       } catch (e) {
         errors.push(`${d.title}: ${(e as Error).message}`);
       }
@@ -329,27 +356,37 @@ export class Service {
     for (const [i, u] of updates.entries()) {
       onProgress?.(`Updating #${u.iid} (${i + 1}/${updates.length})…`);
       try {
-        const r = await this.applyUpdate(u, meeting.iid);
+        const r = await this.applyUpdate(u, meetingIid);
         updated.push({ iid: u.iid, title: r.item.title, summary: r.summary });
       } catch (e) {
         errors.push(`#${u.iid}: ${(e as Error).message}`);
       }
     }
-    const outcome = (k: string, label: string) => {
-      const list = created.filter((c) => c.kind === k);
-      return list.length ? [`### ${label}`, ...list.map((c) => `- #${c.iid} ${c.title}`), ''] : [];
-    };
-    const outcomes = [
-      '## Outcomes',
-      ...outcome('decision', 'Decisions'),
-      ...outcome('action', 'Actions'),
-      ...(updated.length ? ['### Updated', ...updated.map((u) => `- #${u.iid} ${u.title} — ${u.summary}`), ''] : []),
-    ].join('\n');
-    await this.gl.updateIssue(pid, meeting.iid, {
-      description: `${meeting.description}\n${outcomes}\n`,
-      state_event: 'close',
+    return { created, updated, errors, warnings };
+  }
+
+  /**
+   * Adds items to a meeting that was already saved (backlog P1-4): new items and updates written in the capture
+   * syntax are created or applied, linked to the meeting, and listed in its Outcomes; the notes they came from are
+   * added to its Notes as `### Added <date>`. The description is read again just before writing, so edits made
+   * meanwhile are kept. The meeting's lead topic carries over to the new items, as in Capture.
+   */
+  async addToMeeting(meeting: Item, notes: string, drafts: Draft[], updates: UpdateDraft[], today: string, onProgress?: (msg: string) => void) {
+    const pid = meeting.projectId;
+    const lead = itemTopics(meeting.labels).lead;
+    const r = await this.meetingOutcomes(meeting.iid, drafts, updates, lead ? { lead, related: [] } : undefined, onProgress);
+    onProgress?.(`Adding to #${meeting.iid}…`);
+    const fresh = await this.gl.issue(pid, meeting.iid);
+    const line = (c: Item) => `- #${c.iid} ${c.title}`;
+    const description = addToMeetingDescription(fresh.description ?? '', {
+      date: today,
+      notes,
+      decisions: r.created.filter((c) => c.kind === 'decision').map(line),
+      actions: r.created.filter((c) => c.kind === 'action').map(line),
+      updated: r.updated.map((u) => `- #${u.iid} ${u.title} — ${u.summary}`),
     });
-    return { meetingIid: meeting.iid, created, updated, errors, warnings };
+    const item = toItem(await this.gl.updateIssue(pid, meeting.iid, { description }))!;
+    return { meeting: item, ...r };
   }
 
   /** Post a prepared agenda as a comment on a meeting issue (usually the previous session). */
