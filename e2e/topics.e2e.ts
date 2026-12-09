@@ -83,7 +83,7 @@ test.describe('topics', () => {
     await page.locator('#it-lead-topic').selectOption('java');
     await page.locator('.topics-box .chip', { hasText: 'Architecture' }).click();
     await page.locator('#it-topics-save').click();
-    await expect(toast(page).first()).toHaveText('Topics saved');
+    await expect(toast(page).first()).toHaveText('Domains saved');
     await expect(page.locator('#it-topics .topic-tag')).toHaveText(['Java · lead', 'Architecture']);
     expect((await demo.issue(8)).labels).toEqual(['fu::action', 'topic::java', 'topic:architecture']);
   });

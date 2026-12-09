@@ -275,8 +275,8 @@ export function Capture() {
               {thisSeries ? `recurring, session ${thisSeries.sessions.length + 1}` : f.title.trim() ? 'one-off meeting' : 'recurring meetings are matched by title'}
             </span>
             {roundTopic && (
-              <span id="cap-topic-hint" title={`New items get the ${roundTopic.name} topic (label topic::${roundTopic.id})`}>
-                · {roundTopic.name} round: new items get the topic
+              <span id="cap-topic-hint" title={`New items get the ${roundTopic.name} domain (label topic::${roundTopic.id})`}>
+                · {roundTopic.name} round: new items get the domain
               </span>
             )}
           </span>

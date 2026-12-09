@@ -102,7 +102,7 @@ While typing: `/` opens the insert menu (Arch lines, rules, tables, callouts…)
 | Decision | Issue labelled `fu::decision`, closed |
 | Adoption | Issue labelled `fu::adoption`: one team adopting one version of a standard, assigned to the team's responsible person, due by the deadline. Closed = adopted |
 | Campaign / initiative | Issue labelled `fu::campaign` (assigned to its lead, due by the deadline) plus one issue per team labelled `fu::campaign-team`, assigned to the team's contact |
-| Topics | Labels `topic::<id>` (the lead topic) and `topic:<id>` (related topics); campaigns also get `severity::<level>` |
+| Domains | Labels `topic::<id>` (the lead domain) and `topic:<id>` (related topics); campaigns also get `severity::<level>` |
 | Standard | **Not an issue**: a markdown file `<folder>/<category>/<id>.md` in the standards repository (see *Standards* below) |
 | Link to meeting | Hidden marker `<!-- fu:meeting=N -->` in the description, a "From meeting #N" line, and a *relates to* issue link |
 
@@ -140,9 +140,11 @@ A standard is a document first. Adoption is optional and separate.
 
 After every merge the job publishes new versions, refreshes the index and removes pages of deleted standards.
 
-## Topics
+## Domains
 
-Decentral topics (Architecture, Java, REST services, AI, SRE, DevOps, Test management, Frontends …) each have an SME who drives them across the teams; cross-cutting topics (Vulnerabilities …) are driven through campaigns. They are configured in `topics.yml` in the standards repository (change it through a merge request):
+Domains are called *topics* in `topics.yml`, in labels and in the code; the app shows them as domains.
+
+Decentral domains (Architecture, Java, REST services, AI, SRE, DevOps, Test management, Frontends …) each have an SME who drives them across the teams; cross-cutting domains (Vulnerabilities …) are driven through campaigns. They are configured in `topics.yml` in the standards repository (change it through a merge request):
 
 ```yaml
 topics:
@@ -154,16 +156,16 @@ teams:
     contacts: { java: priya.nair, vulnerabilities: priya.nair }
 ```
 
-- **Portfolio**: every topic at a glance; **My topics** (where you're SME or deputy) is the default filter, and they're listed in the navigation.
-- **Topic page**: the round, the backlog, initiatives or campaigns, decisions, standards with their adoption, and each team's contact.
-- **Team matrix**: what each team still owes each topic (standards to adopt, initiatives, campaigns), late cells in red, with Remind.
+- **Portfolio**: every domain at a glance; **My domains** (where you're SME or deputy) is the default filter, and they're listed in the navigation.
+- **Domain page**: the round, the backlog, initiatives or campaigns, decisions, standards with their adoption, and each team's contact.
+- **Team matrix**: what each team still owes each domain (standards to adopt, initiatives, campaigns), late cells in red, with Remind.
 - **Campaigns / initiatives**: one issue per team, assigned to the team's contact, with the team's components as a checklist. Track them together: Fixed, Not affected (with a reason), Remind late teams.
-- Items get a lead topic and related topics (item full screen → Topics). Items captured in a topic's round (a meeting titled like its `round`) get the topic automatically.
+- Items get a lead domain and related domains (item full screen → Domains). Items captured in a domain's round (a meeting titled like its `round`) get the domain automatically.
 - When `topics.yml` lists teams, they replace the teams in Settings.
 
 ### Component updates
 
-Give a topic a `baseline` and its page shows the Java, Spring Boot and Tomcat version of every component (each project in the teams' groups, read from `pom.xml` or `build.gradle` on the default branch) against it:
+Give a domain a `baseline` and its page shows the Java, Spring Boot and Tomcat version of every component (each project in the teams' groups, read from `pom.xml` or `build.gradle` on the default branch) against it:
 
 ```yaml
   - id: updates

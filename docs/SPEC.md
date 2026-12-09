@@ -1,7 +1,7 @@
 # Arch: Product & Technical Specification
 
 > Audience: engineers and AI coding agents extending this codebase.
-> Status: v0.8 (2026-12-09: weekly digest; v0.7.1: retry the items that failed when a meeting was saved; v0.7: add items to a saved meeting; v0.6.1: fixes from the first real-GitLab run; v0.6, 2026-12-04: component updates: version grid and update campaigns checked against the code; v0.5: decentral and cross-cutting topics, team × topic matrix, campaigns; v0.4.3: Mermaid diagrams are drawn in the page; v0.4.2: Quick add and the nudge message use the editor; v0.4.1: browser tests with Playwright; v0.4: full-screen editors built on GitLab Everything's Markdown editor, read-only quick look; see §15 Changelog). This document describes **what exists today**. §12 lists known gaps and §13 a prioritized enhancement backlog.
+> Status: v0.8.1 (2026-12-09: topics are called domains in the UI; v0.8: weekly digest; v0.7.1: retry the items that failed when a meeting was saved; v0.7: add items to a saved meeting; v0.6.1: fixes from the first real-GitLab run; v0.6, 2026-12-04: component updates: version grid and update campaigns checked against the code; v0.5: decentral and cross-cutting topics, team × topic matrix, campaigns; v0.4.3: Mermaid diagrams are drawn in the page; v0.4.2: Quick add and the nudge message use the editor; v0.4.1: browser tests with Playwright; v0.4: full-screen editors built on GitLab Everything's Markdown editor, read-only quick look; see §15 Changelog). This document describes **what exists today**. §12 lists known gaps and §13 a prioritized enhancement backlog.
 > Keep this file current: any change to behaviour, data contracts or architecture must update the matching section in the same change.
 
 ---
@@ -117,7 +117,7 @@ TypeScript is `strict` with `noUnusedLocals` and `noUnusedParameters`. There is 
 | `src/lib/topics.ts` | topics.yml (`parseTopicsYaml`), topic labels, the team × topic matrix (`matrixCell`), campaigns (`campaignView`, issue texts), rounds |
 | `scripts/seed-test-gitlab.mjs` | Builds a made-up test setup on a real GitLab (GitLab.com Free works): follow-ups and standards projects, topics.yml, team subgroups with build files. Idempotent; `--dry-run`. `npm run seed:test-gitlab -- --group <path>` |
 | `src/lib/components.ts` | Component updates: version comparison, status against a baseline, reading pom.xml and build.gradle(.kts), the baseline in topics.yml, campaign targets and exceptions |
-| `src/components/Topics.tsx` | Portfolio, topic page, team matrix, campaign page, new campaign, the item's Topics field |
+| `src/components/Topics.tsx` | Portfolio, topic page, team matrix, campaign page, new campaign, the item's Domains field (domains are topics in code and data, §8.10) |
 | `src/editor/diagrams.ts` | Draws ` ```mermaid ` blocks in `MarkdownView` (Mermaid loaded on first use, sanitised SVG, cache) |
 | `src/editor/parts.tsx` | Shared editor UI: preferences, toolbar and menus, side-panel tabs, diff view, `MarkdownView` (sanitised), scroll sync, save shortcut, banner |
 | `src/editor/drafts.ts` | Per-document drafts in localStorage |
@@ -668,7 +668,9 @@ The editor core is copied from GitLab Everything's wiki editor (`src/wiki/editor
 - **Mermaid diagrams** (`diagrams.ts`): a ` ```mermaid ` block is drawn as a diagram wherever Markdown is shown: descriptions, previews, quick look, standards, comments. The renderer emits the block with its source as the fallback; `MarkdownView` then draws it. Mermaid (large) is loaded only when the first diagram appears. It runs with `securityLevel: 'strict'` (no clicks, no HTML in labels) and plain SVG labels, and its SVG goes through DOMPurify (SVG profile, no `foreignObject`, links or scripts). The theme follows the system's light or dark mode. Drawn diagrams are cached by theme and source, so the live preview stays fast; while a diagram's source is broken, the last good drawing stays, dimmed, with Mermaid's message ("Can't draw this diagram: …"), or the source is shown if there was none. **Code** in the block's header shows the source, **Copy** copies it.
 - **Drafts** (`drafts.ts`): unsaved text per document, written 400 ms after a change; dropped on save or discard. A `beforeunload` warning protects unsaved description edits.
 
-### 8.10 Topics (`Topics.tsx`, logic in `lib/topics.ts`)
+### 8.10 Domains (topics) (`Topics.tsx`, logic in `lib/topics.ts`)
+
+**Naming:** the UI calls them **domains** (nav group, page titles, breadcrumbs, item field, toasts). Everything stored or configured keeps the name *topic*: `topics.yml` and its `topics:` key, the labels `topic::<id>` / `topic:<id>`, the setting `topicsFile`, the routes `#/topics…`, and the code (`Topics.tsx`, `lib/topics.ts`, ids, `data-*`). Problems reported from topics.yml say "Topic", matching the file. In this section *topic* and *domain* mean the same thing.
 
 **Decentral topics** (Architecture, Java, REST services, AI, SRE, DevOps, Test management, Frontends …) each have an SME who drives them across the teams: rounds, standards, initiatives. **Cross-cutting topics** (Vulnerabilities …) are driven with a global view, through campaigns. Everyone sees everything; "My topics" (where I'm SME or deputy) is the default filter.
 
@@ -686,16 +688,16 @@ teams:
 
 - `id`: lower-case letters, digits, dashes; used in labels. `categories`: standards categories that belong to the topic (adoption issues of those standards count for it). `round`: meetings whose title starts with it are the topic's rounds; `every`: days between rounds (next round = last + every, not before today).
 - When topics.yml lists teams, they replace the teams in Settings everywhere (`Service.crews(category)`: adoption cycles, Prepare); the usual responsible person for a standard is the team's contact for the topic owning its category.
-- Items get topics as labels (§3.1): one **lead** topic and any **related** ones; the lead person is the assignee. Items created in a meeting whose title is a topic's round get that topic as lead (`captureMeeting(..., topicId)`; Capture shows "Java round: new items get the topic").
+- Items get topics as labels (§3.1): one **lead** topic and any **related** ones; the lead person is the assignee. Items created in a meeting whose title is a topic's round get that topic as lead (`captureMeeting(..., topicId)`; Capture shows "Java round: new items get the domain").
 
-**Screens** (hash routes; the Topics nav group shows Portfolio, Team matrix and my topics):
-- `#/topics`, **Portfolio**: counts (overdue across topics, rounds in the next 7 days, open campaigns, teams late on something), one card per topic (SME, next round, overdue, initiatives; for cross-cutting: open campaigns, teams late, next deadline), All / My topics. Without topics.yml: the example file, Copy, and a link to create it in GitLab.
+**Screens** (hash routes; the **Domains** nav group shows Portfolio, Team matrix and my domains):
+- `#/topics`, **Portfolio**: counts (overdue across topics, rounds in the next 7 days, open campaigns, teams late on something), one card per topic (SME, next round, overdue, initiatives; for cross-cutting: open campaigns, teams late, next deadline), All domains / My domains. Without topics.yml: the example file, Copy, and a link to create it in GitLab.
 - `#/topics/<id>`, **topic page**: SME, deputy, contacts; **+ Initiative** (decentral) or **+ Campaign** (cross-cutting); Prepare the round (attendees = SME, deputy, contacts); the round; backlog (open actions with the topic); initiatives/campaigns it leads and those it's related to; decisions; its standards with adoption per team; each team's contact and matrix cell.
-- `#/matrix`, **team × topic**: rows are teams, columns topics. A cell is what the team still owes the topic (`topics.owed`): open adoption issues for standards in the topic's categories, and open campaign issues with the topic as lead or related. ✓ nothing open · N open, on time · N late · — no contact and nothing owed. Status / Contacts, Copy as table (Markdown). A cell opens its items, with **Remind** for the late ones.
+- `#/matrix`, **team × domain**: rows are teams, columns topics. A cell is what the team still owes the topic (`topics.owed`): open adoption issues for standards in the topic's categories, and open campaign issues with the topic as lead or related. ✓ nothing open · N open, on time · N late · — no contact and nothing owed. Status / Contacts, Copy as table (Markdown). A cell opens its items, with **Remind** for the late ones.
 - `#/topics/<id>/campaign/<iid>`, **campaign**: severity, deadline, topics, lead, reference; "x of y teams fixed · n late · m not affected"; per team: responsible, issue (quick look), status, due, last update, **Fixed** (optional note) / **Not affected** (reason required) / Reopen; **Remind late teams**; the text every team got.
 - `#/topics/<id>/new-campaign`, **new campaign** (or initiative): title, severity, deadline, reference link, related topics, lead person (default: the SME), description in the editor (§8.9), teams with their contact (the team's contact for the lead topic, else for a related one; editable). **Create** (`Service.createCampaign`) makes one `fu::campaign` issue assigned to the lead and one `fu::campaign-team` issue per team, assigned to its contact, with the shared text, the team's components (projects of its group, `GET /groups/:path/projects`) as a checklist, the topic and severity labels, the deadline as due date, and a link to the campaign; then lists the teams in the campaign issue.
 - **Remind** (`Service.remind`) posts a comment mentioning the assignee and, unlike Nudge, keeps the due date: a deadline stays a deadline.
-- Item full screen: a **Topics** field (lead + related, saved as labels) and, on campaign issues, a link to the campaign. Quick look shows both read-only.
+- Item full screen: a **Domains** field (lead + related, saved as labels) and, on campaign issues, a link to the campaign. Quick look shows both read-only.
 
 ### 8.11 Component updates (`lib/components.ts`, `Topics.tsx`)
 
@@ -914,11 +916,11 @@ Each entry: **goal**, then a sketch of the approach. Effort: S = hours, M = a da
 
 ### Where things stand (keep this current at the end of every session)
 
-*Last updated 2026-12-09, after the first real-GitLab run and v0.6.1.*
+*Last updated 2026-12-09, after v0.8.1.*
 
 - **Built:** everything up to v0.8 (changelog, §15): capture, follow-up, standards with adoption, topics, team matrix, campaigns, component updates, adding to a saved meeting, retrying failed lines, the weekly digest. 109 unit tests, 31 browser tests, GitLab CI.
 - **Done: the first run against a real GitLab (L13).** In the test group `arch-pilot-marco` on GitLab.com (Free) every flow worked, with two bugs fixed in v0.6.1: an `@user` who isn't a project member was silently left unassigned, and a new update campaign waited for the next reading before closing teams already done. Smaller findings are L23 to L26.
-- **Done since:** v0.7, add items to a saved meeting (P1-4); v0.7.1, retry failed drafts (P1-5); v0.8, weekly digest (P1-1). The plan agreed on 2026-12-09 is complete.
+- **Done since:** v0.7, add items to a saved meeting (P1-4); v0.7.1, retry failed drafts (P1-5); v0.8, weekly digest (P1-1). The plan agreed on 2026-12-09 is complete. v0.8.1 renamed topics to domains in the UI (data unchanged).
 - **Next:** not decided yet. Candidates: the small findings L23 to L26 (seed a second member and an overdue issue, where Nudge counts from), then P1b below (nightly reading of build files, more build files) or P1-3 browser reminders.
 - **Repository:** `arch-v0.4` holds v0.4 to v0.6 and is to be merged into `main`; new work goes on a branch per feature. `CLAUDE.md` has the working rules.
 
@@ -971,7 +973,7 @@ Each entry: **goal**, then a sketch of the approach. Effort: S = hours, M = a da
 | Term | Meaning |
 |---|---|
 | Team (crew) | A delivery team; one GitLab group. Listed in topics.yml with a contact per topic, or (without topics.yml) in Settings with an optional handle and usual responsible person |
-| Topic | A decentral subject (Java, REST services …) driven by an SME across the teams, or a cross-cutting one (Vulnerabilities) driven through campaigns |
+| Domain (topic) | Called *domain* in the UI, *topic* in topics.yml, labels and code. A decentral subject (Java, REST services …) driven by an SME across the teams, or a cross-cutting one (Vulnerabilities) driven through campaigns |
 | SME | Subject-matter expert who drives a topic: rounds, standards, initiatives |
 | Campaign / initiative | One issue per concerned team, tracked together; "initiative" on decentral topics, "campaign" on cross-cutting ones. Same thing in GitLab |
 | Round | A topic's recurring meeting, matched by title |
@@ -997,6 +999,7 @@ Each entry: **goal**, then a sketch of the approach. Effort: S = hours, M = a da
 
 | Version | Date | Changes |
 |---|---|---|
+| v0.8.1 | 2026-12-09 | Topics are called **domains** in the UI: nav group, titles (Domains, Team × domain), breadcrumbs, portfolio, matrix, campaign form, the item's Domains field and its toast. topics.yml, labels, settings, routes and code keep *topic*. |
 | v0.8 | 2026-12-09 | Weekly digest (P1-1): a **Weekly digest** view (`#/digest`) with overdue items, who owes what, the week's decisions, standards adoption and closed actions, as Markdown to copy or post as a comment on a digest issue set in Settings (`digestIssue`). `lib/digest.ts` (pure), `Service.postDigest`. Unit tests (109) and browser tests (31). |
 | v0.7.1 | 2026-12-09 | Retry failed drafts (P1-5, fixes L8): when items fail, the meeting is saved and Capture keeps only the failed lines, with the meeting and each error in a banner; Save becomes **Add to #N** and adds the fixed lines to that meeting. `captureMeeting` returns `failed` lines; `linesWithDetails` (parser). Unit tests (106) and browser tests (30). |
 | v0.7 | 2026-12-09 | Add items to a saved meeting (P1-4, fixes L4): **+ Add items** on the meeting's full screen, with the meeting-notes syntax in the compact editor; new items are linked to the meeting, updates apply, both join its Outcomes, and the typed lines go into its Notes under `### Added <date>`. Kept as a draft until added. `Service.addToMeeting`, `addToMeetingDescription`. Unit tests (105) and browser tests (30). |

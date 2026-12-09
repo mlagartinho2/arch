@@ -43,8 +43,8 @@ const TITLES: Record<View, string> = {
   capture: 'Capture meeting notes',
   prepare: 'Prepare a meeting',
   settings: 'Settings',
-  topics: 'Topics',
-  matrix: 'Team × topic',
+  topics: 'Domains',
+  matrix: 'Team × domain',
   digest: 'Weekly digest',
 };
 
@@ -354,7 +354,7 @@ export default function App() {
           ))}
           {svc.topics.topics.length > 0 || svc.topics.missing ? (
             <div className="nav-group" id="nav-topics">
-              <div className="nav-group-h">Topics</div>
+              <div className="nav-group-h">Domains</div>
               <button className={`nav-item ${view === 'topics' && hash.replace(/^#\/topics\/?/, '') === '' ? 'active' : ''}`} onClick={() => go('topics')} data-nav="topics">
                 <span className="nav-icon">▦</span>Portfolio
               </button>
