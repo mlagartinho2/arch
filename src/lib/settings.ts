@@ -48,6 +48,8 @@ export interface Settings {
   adoptionDays: number;
   /** Follow-up date given to an action that has no explicit due: date */
   defaultFollowUpDays: number;
+  /** Issue (number, in the follow-ups project) that the weekly digest is posted to as a comment; empty = copy only */
+  digestIssue: string;
   /** Run against an in-memory fake GitLab (no token needed) */
   demo: boolean;
 }
@@ -88,6 +90,7 @@ export const defaultSettings: Settings = {
   crews: [],
   adoptionDays: 30,
   defaultFollowUpDays: 7,
+  digestIssue: '',
   demo: false,
 };
 

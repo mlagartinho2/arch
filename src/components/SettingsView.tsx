@@ -187,6 +187,10 @@ export function SettingsView({ settings, onSave, topics }: { settings: Settings;
         Default follow-up for actions without a date (days)
         <input type="number" min={0} value={s.defaultFollowUpDays} onChange={set('defaultFollowUpDays')} />
       </label>
+      <label className="narrow">
+        Weekly digest issue <span className="muted">(its number; the digest is posted there as a comment. Empty = copy only)</span>
+        <input id="set-digest-issue" inputMode="numeric" placeholder="e.g. 42" value={s.digestIssue} onChange={set('digestIssue')} />
+      </label>
       {test && <div className={test.ok ? 'banner ok' : 'banner err'}>{test.msg}</div>}
       <div className="settings-actions">
         <button className="ghost" onClick={testConnection} disabled={!s.baseUrl || !s.token || !s.followupsProject}>

@@ -1,7 +1,7 @@
 # Arch: Product & Technical Specification
 
 > Audience: engineers and AI coding agents extending this codebase.
-> Status: v0.7.1 (2026-12-09: retry the items that failed when a meeting was saved; v0.7: add items to a saved meeting; v0.6.1: fixes from the first real-GitLab run; v0.6, 2026-12-04: component updates: version grid and update campaigns checked against the code; v0.5: decentral and cross-cutting topics, team × topic matrix, campaigns; v0.4.3: Mermaid diagrams are drawn in the page; v0.4.2: Quick add and the nudge message use the editor; v0.4.1: browser tests with Playwright; v0.4: full-screen editors built on GitLab Everything's Markdown editor, read-only quick look; see §15 Changelog). This document describes **what exists today**. §12 lists known gaps and §13 a prioritized enhancement backlog.
+> Status: v0.8 (2026-12-09: weekly digest; v0.7.1: retry the items that failed when a meeting was saved; v0.7: add items to a saved meeting; v0.6.1: fixes from the first real-GitLab run; v0.6, 2026-12-04: component updates: version grid and update campaigns checked against the code; v0.5: decentral and cross-cutting topics, team × topic matrix, campaigns; v0.4.3: Mermaid diagrams are drawn in the page; v0.4.2: Quick add and the nudge message use the editor; v0.4.1: browser tests with Playwright; v0.4: full-screen editors built on GitLab Everything's Markdown editor, read-only quick look; see §15 Changelog). This document describes **what exists today**. §12 lists known gaps and §13 a prioritized enhancement backlog.
 > Keep this file current: any change to behaviour, data contracts or architecture must update the matching section in the same change.
 
 ---
@@ -90,6 +90,7 @@ TypeScript is `strict` with `noUnusedLocals` and `noUnusedParameters`. There is 
 | `src/lib/standards.ts` | Standard documents (pure, dependency-free): front matter, versions, changelog, paths and wiki slugs, wiki page and index rendering |
 | `src/lib/standardsService.ts` | `StandardsService` (`svc.std`): catalog, proposals as merge requests, wiki publishing, history, adoption cycles; `adoptionCycles()` |
 | `src/lib/syncWiki.ts` | The optional CI wiki sync as a function (`syncWiki(env)`) |
+| `src/lib/digest.ts` | The weekly digest: `buildDigest` (pure) |
 | `src/lib/prep.ts` | Meeting preparation: series detection, attendee resolution, `buildPrep`, agenda and notes rendering |
 | `src/lib/service.ts` | `Service`: all use cases that touch GitLab |
 | `src/lib/demo.ts` | Fake GitLab (`createFakeGitLab`, `seedDb`, `resetDemo`) |
@@ -513,6 +514,7 @@ Besides creating items, notes (and Quick add) can update existing ones by issue 
 | **My actions** | Trackable items where `isMine`, sorted `byDue` |
 | **Waiting on others** | Trackable items where `isWaiting`, grouped by assignee username, largest group first. "Prepare 1:1" per person opens Prepare with title `1:1 <Name>` and that person as attendee. "Copy list" per person and "Copy full digest" copy markdown: `**@user**\n- <project>#<iid> <title> — <humanDue>` |
 | **Decision log** | Full-text filter over title and description; grouped by month of `createdAt`, newest first |
+| **Weekly digest** (`#/digest`, since v0.8) | `buildDigest` (`lib/digest.ts`, pure) over the loaded items for the 7 days ending today: Overdue (trackable, by due date, with owner and days late), Waiting on others (per person, most first), Decisions this week (created in the window, with their meeting), Standards adoption (per standard and version: teams adopted in the window, open ones with due or late), and how many actions were closed. Empty sections are left out. A summary line with the counts, Preview / Markdown, **Copy markdown**, and **Post on #N** when Settings has a digest issue (`Service.postDigest`: checks the issue exists, posts the digest as a comment, links to it); otherwise a button to Settings. References are `<project>#<iid>` so they work wherever the digest is pasted |
 | **Meetings** | Newest first. Per meeting: counts of outcomes by kind, and a pill with the number of open non-decision items, or "all closed". On hover, "Prepare next" opens Prepare for that meeting's series |
 
 `ItemRow`:
@@ -747,6 +749,7 @@ interface Settings {
   crews: { name: string; handle?: string; lead?: string }[];   // teams; lead = usual responsible for adoption
   adoptionDays: number;       // default 30
   defaultFollowUpDays: number;// default 7
+  digestIssue: string;        // weekly digest: issue number to post it on; '' = copy only (v0.8; older settings read as '')
   demo: boolean;
 }
 ```
@@ -839,6 +842,7 @@ Covered:
 - `quickadd.e2e.ts`: `/` focuses Quick add; `@` and `#` suggestions; an action added with owner and date; an unknown `@user` flagged; `DONE #7` closes the item. `items.e2e.ts` also checks that the nudge message is the editor (focus, `#` suggestion, text in the posted comment).
 - `diagrams.e2e.ts`: the demo flowchart in #9 is drawn, with **Code**/**Diagram** to switch to the source and back; a flowchart inserted from `/` is drawn in the editor's preview, and a broken one shows Mermaid's message.
 - `seed.test.mjs` (unit): the test-GitLab seeder against a small in-memory GitLab: what it creates, that a second run and `--dry-run` change nothing, that its topics.yml and build files read without problems, and the message when the top-level group is missing.
+- `digest.e2e.ts`: the weekly digest from the nav: summary counts, the rendered sections, the Markdown view with full references, and no Post button without a digest issue.
 - `updates.e2e.ts`: the version grid (12 components, statuses, filters); selected components start an update campaign (title, teams, one team issue per team with only its components, markers); Read again closes and reopens team issues as the code changes; an approved exception counts.
 - `topics.e2e.ts`: portfolio (My topics by default, all topics, the nav); a topic page; the matrix (a late cell's items, Remind mentions the contact and keeps the date); a campaign (not affected needs a reason, fixed; the counts); a new campaign (issues per chosen team, contact, components, labels); changing an item's topics.
 - `standards.e2e.ts`: a major change with a rule from `/`, the version shown, the body and whole-file diffs, the merge request in "GitLab"; refusal without a changelog note; the banner for another open proposal; a new standard's draft kept when leaving.
@@ -912,15 +916,15 @@ Each entry: **goal**, then a sketch of the approach. Effort: S = hours, M = a da
 
 *Last updated 2026-12-09, after the first real-GitLab run and v0.6.1.*
 
-- **Built:** everything up to v0.7.1 (changelog, §15): capture, follow-up, standards with adoption, topics, team matrix, campaigns, component updates, adding to a saved meeting. 106 unit tests, 30 browser tests, GitLab CI.
+- **Built:** everything up to v0.8 (changelog, §15): capture, follow-up, standards with adoption, topics, team matrix, campaigns, component updates, adding to a saved meeting, retrying failed lines, the weekly digest. 109 unit tests, 31 browser tests, GitLab CI.
 - **Done: the first run against a real GitLab (L13).** In the test group `arch-pilot-marco` on GitLab.com (Free) every flow worked, with two bugs fixed in v0.6.1: an `@user` who isn't a project member was silently left unassigned, and a new update campaign waited for the next reading before closing teams already done. Smaller findings are L23 to L26.
-- **Done since:** v0.7, add items to a saved meeting (P1-4); v0.7.1, retry failed drafts (P1-5).
-- **Next, in this order:** (1) P1-1, weekly digest. Then P1b below.
+- **Done since:** v0.7, add items to a saved meeting (P1-4); v0.7.1, retry failed drafts (P1-5); v0.8, weekly digest (P1-1). The plan agreed on 2026-12-09 is complete.
+- **Next:** not decided yet. Candidates: the small findings L23 to L26 (seed a second member and an overdue issue, where Nudge counts from), then P1b below (nightly reading of build files, more build files) or P1-3 browser reminders.
 - **Repository:** `arch-v0.4` holds v0.4 to v0.6 and is to be merged into `main`; new work goes on a branch per feature. `CLAUDE.md` has the working rules.
 
 ### P1: makes daily follow-up better
 
-1. **Weekly digest (M).** A "Prepare digest" view that builds markdown for overdue items, waiting-on-others per person, standards adoption status and decisions made this week. Copy it, or post it as a note on a configurable "weekly digest" issue. A later version could make this a scheduled GitLab CI job using the same `lib/` code in Node.
+1. ~~**Weekly digest**~~: done in v0.8 (§8.2). Possible follow-up: a scheduled GitLab CI job that posts it every Monday with `buildDigest` in Node, like the wiki sync.
 2. ~~**Per-person 1:1 view**~~: done in v0.2 as Prepare with "Prepare 1:1" (§8.7). Possible follow-up: a `#/person/<username>` deep link that opens Prepare for that person.
 3. **Browser reminders (S).** Use the Notification API while the tab is open: alert once a day for items due today and overdue. Keep "last notified" per IID in localStorage.
 4. ~~**Add to existing meeting**~~: done in v0.7 (§8.3b).
@@ -993,6 +997,7 @@ Each entry: **goal**, then a sketch of the approach. Effort: S = hours, M = a da
 
 | Version | Date | Changes |
 |---|---|---|
+| v0.8 | 2026-12-09 | Weekly digest (P1-1): a **Weekly digest** view (`#/digest`) with overdue items, who owes what, the week's decisions, standards adoption and closed actions, as Markdown to copy or post as a comment on a digest issue set in Settings (`digestIssue`). `lib/digest.ts` (pure), `Service.postDigest`. Unit tests (109) and browser tests (31). |
 | v0.7.1 | 2026-12-09 | Retry failed drafts (P1-5, fixes L8): when items fail, the meeting is saved and Capture keeps only the failed lines, with the meeting and each error in a banner; Save becomes **Add to #N** and adds the fixed lines to that meeting. `captureMeeting` returns `failed` lines; `linesWithDetails` (parser). Unit tests (106) and browser tests (30). |
 | v0.7 | 2026-12-09 | Add items to a saved meeting (P1-4, fixes L4): **+ Add items** on the meeting's full screen, with the meeting-notes syntax in the compact editor; new items are linked to the meeting, updates apply, both join its Outcomes, and the typed lines go into its Notes under `### Added <date>`. Kept as a draft until added. `Service.addToMeeting`, `addToMeetingDescription`. Unit tests (105) and browser tests (30). |
 | v0.6.1 | 2026-12-09 | Fixes from the first run against GitLab.com: an owner who isn't a project member gets the item assigned to you, is named in its description and is reported (GitLab dropped them silently); reassigning to a non-member says why. A new update campaign closes teams whose components already meet the target at once. The fake GitLab knows users outside the project. Findings logged as L23 to L26. Unit tests (102) and browser tests (28). |

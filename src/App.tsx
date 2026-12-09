@@ -15,7 +15,7 @@ import { LineEditor } from './editor/LineEditor';
 import { mentionsIn, useEditorData, useUnknownUsers } from './components/editorData';
 import { ItemScreen } from './components/ItemScreen';
 import { SettingsView } from './components/SettingsView';
-import { DecisionsView, FocusView, MeetingsView, MineView, WaitingView } from './components/Views';
+import { DecisionsView, FocusView, DigestView, MeetingsView, MineView, WaitingView } from './components/Views';
 import { Standards } from './components/Standards';
 import { MatrixView, TopicsScreen, topicHref, useHash } from './components/Topics';
 import { myTopics } from './lib/topics';
@@ -30,6 +30,7 @@ const VIEWS: { id: View; label: string; icon: string }[] = [
   { id: 'standards', label: 'Standards', icon: '▤' },
   { id: 'decisions', label: 'Decision log', icon: '◆' },
   { id: 'meetings', label: 'Meetings', icon: '☰' },
+  { id: 'digest', label: 'Weekly digest', icon: '✉' },
 ];
 
 const TITLES: Record<View, string> = {
@@ -44,6 +45,7 @@ const TITLES: Record<View, string> = {
   settings: 'Settings',
   topics: 'Topics',
   matrix: 'Team × topic',
+  digest: 'Weekly digest',
 };
 
 function viewFromHash(fallback: View = 'focus'): View {
@@ -413,6 +415,7 @@ export default function App() {
             {view === 'decisions' && <DecisionsView />}
             {view === 'standards' && <Standards key={stdPreset.id} preset={stdPreset.preset} />}
             {view === 'meetings' && <MeetingsView />}
+            {view === 'digest' && <DigestView />}
             {view === 'capture' && <Capture />}
             {view === 'prepare' && <Prepare key={prepPreset.id} preset={prepPreset.preset} />}
             {view === 'topics' && <TopicsScreen />}
