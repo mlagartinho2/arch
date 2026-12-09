@@ -187,6 +187,7 @@ Filter the grid, select components and **Start campaign**: each team gets an iss
 - **Standards**: the catalog by category, with search. See below.
 - **Decision log**: searchable, grouped by month.
 - **Meetings**: each meeting with its outcomes, the items it updated, and how many are still open.
+- **Weekly digest**: the last 7 days in one Markdown summary: what's overdue, who owes you what, decisions taken, standards adopted or late, and actions closed. Copy it, or set a digest issue in Settings and post it there as a comment.
 
 ## Code map
 
@@ -199,6 +200,7 @@ src/lib/service.ts   use cases: capture meeting, apply updates, nudge…
 src/lib/standards.ts          standard documents: front matter, versions, changelog, wiki pages
 src/lib/standardsService.ts   catalog, merge requests, wiki publishing, adoption cycles
 scripts/sync-standards-wiki.ts   the optional CI wiki sync (npm run build:sync)
+src/lib/digest.ts    the weekly digest
 src/lib/prep.ts      meeting preparation: series, attendees, agenda
 src/lib/topics.ts    topics.yml, topic labels, team × topic matrix, campaigns
 src/lib/components.ts  component updates: build files, versions, baseline

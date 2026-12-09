@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { resolveDate } from '../src/lib/dates';
 import { linesWithDetails, parseLine, parseMeeting, parseNotes } from '../src/lib/parser';
-import { LABEL_DEFS, addToMeetingDescription, getMarker, meetingUpdates, setMarker } from '../src/lib/model';
+import { LABEL_DEFS, addToMeetingDescription, getMarker, meetingUpdates, setMarker, type Item } from '../src/lib/model';
+import { buildDigest } from '../src/lib/digest';
 import { GitLab } from '../src/lib/gitlab';
 import { Service } from '../src/lib/service';
 import { createFakeGitLab, seedDb } from '../src/lib/demo';
@@ -241,5 +242,52 @@ describe('adding to a saved meeting (pure)', () => {
   });
   it('creates the outcomes when the meeting has none', () => {
     expect(addToMeetingDescription('## Notes\n\nx\n', { date: 'd', notes: '', decisions: [], actions: ['- #1 A'], updated: [] })).toBe('## Notes\n\nx\n\n## Outcomes\n### Actions\n- #1 A\n');
+  });
+});
+
+describe('weekly digest', () => {
+  const u = (username: string) => ({ id: username.length, username, name: username });
+  const it0 = (p: Partial<Item> & { iid: number }): Item => ({
+    projectId: 11, kind: 'action', title: `Item ${p.iid}`, description: '', open: true, author: u('marco'), labels: [], webUrl: '',
+    createdAt: '2026-11-01T10:00:00Z', updatedAt: '2026-11-01T10:00:00Z', notesCount: 0, ...p,
+  });
+  const items: Item[] = [
+    it0({ iid: 1, title: 'Late one', assignee: u('anna'), due: '2026-11-15' }),
+    it0({ iid: 2, title: 'Mine, late', assignee: u('marco'), due: '2026-11-17' }),
+    it0({ iid: 3, title: 'Anna again', assignee: u('anna'), due: '2026-11-20' }),
+    it0({ iid: 4, title: 'Jonas', assignee: u('jonas') }),
+    it0({ iid: 5, kind: 'decision', title: 'Use Kafka', open: false, createdAt: '2026-11-16T09:00:00Z', meetingIid: 9 }),
+    it0({ iid: 6, kind: 'decision', title: 'Old decision', open: false, createdAt: '2026-10-01T09:00:00Z' }),
+    it0({ iid: 7, kind: 'adoption', title: 'Payments: adopt', assignee: u('priya'), due: '2026-11-10', adoption: { std: 'api-errors', version: '1.1', team: 'Payments' } }),
+    it0({ iid: 8, kind: 'adoption', title: 'Cards: adopt', open: false, closedAt: '2026-11-17T08:00:00Z', adoption: { std: 'api-errors', version: '1.1', team: 'Cards' } }),
+    it0({ iid: 10, title: 'Done', open: false, closedAt: '2026-11-14T08:00:00Z' }),
+  ];
+
+  it('lists overdue items, who owes what, the week\'s decisions and adoptions', () => {
+    const d = buildDigest(items, { today, me: 'marco', project: 'arch/follow-ups' });
+    expect(d.from).toBe('2026-11-12');
+    expect(d.counts).toEqual({ overdue: 3, waiting: 4, people: 3, decisions: 1, adoptionsOpen: 1, adopted: 1, closed: 1 });
+    expect(d.markdown).toContain('## Weekly digest, 2026-11-12 to 2026-11-18');
+    expect(d.markdown).toContain('### Overdue (3)\n\n- arch/follow-ups#7 Payments: adopt, @priya, 8 days late\n- arch/follow-ups#1 Late one, @anna, 3 days late\n- arch/follow-ups#2 Mine, late, @marco, 1 day late');
+    expect(d.markdown).toContain('**@anna** (2)\n\n- arch/follow-ups#1 Late one,');
+    expect(d.markdown).toContain('### Decisions this week (1)\n\n- arch/follow-ups#5 Use Kafka (in #9)');
+    expect(d.markdown).not.toContain('Old decision');
+    expect(d.markdown).toContain('- **api-errors v1.1**: Cards adopted, Payments late (due 2026-11-10)');
+    expect(d.markdown).toContain('1 action was closed this week.');
+  });
+
+  it('says so when there is nothing to report', () => {
+    expect(buildDigest([], { today, me: 'marco', project: 'p' }).markdown).toContain('Nothing overdue, nobody to chase');
+  });
+
+  it('posts the digest as a comment on the configured issue', async () => {
+    const fake = createFakeGitLab(seedDb(today));
+    const svc = new Service(new GitLab('https://gitlab.demo.local', 't', fake.fetch), demoSettings);
+    await svc.init();
+    const target = fake.db.issues.find((i) => i.project_id === 11)!;
+    const url = await svc.postDigest(target.iid, '## Weekly digest');
+    expect(url).toBe(target.web_url);
+    expect(fake.db.notes[`11:${target.iid}`].filter((n) => !n.system).map((n) => n.body)).toContain('## Weekly digest');
+    await expect(svc.postDigest(99999, 'x')).rejects.toThrow();
   });
 });

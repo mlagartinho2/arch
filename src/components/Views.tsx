@@ -5,6 +5,9 @@ import { useApp } from './ctx';
 import { seriesName } from '../lib/prep';
 import { ItemList } from './ItemRow';
 import { Avatar, Empty, Section, copyText } from './ui';
+import { buildDigest } from '../lib/digest';
+import { mdRender } from '../editor/markdown';
+import { MarkdownView, Segmented } from '../editor/parts';
 
 function useTrackable() {
   const { items } = useApp();
@@ -197,6 +200,60 @@ export function MeetingsView() {
           </div>
         );
       })}
+    </div>
+  );
+}
+
+/** Weekly digest (backlog P1-1): overdue items, who owes what, this week's decisions and adoptions, as Markdown to copy or post. */
+export function DigestView() {
+  const { items, me, today, svc, toast, run, go } = useApp();
+  const [mode, setMode] = useState<'preview' | 'markdown'>('preview');
+  const [posted, setPosted] = useState<string | null>(null);
+  const d = useMemo(() => buildDigest(items, { today, me, project: svc.project.path_with_namespace }), [items, today, me, svc]);
+  const byIid = useMemo(() => new Map(items.map((i) => [i.iid, i])), [items]);
+  const target = Number(svc.settings.digestIssue) || 0;
+  const c = d.counts;
+
+  const post = async () => {
+    const url = await run('', () => svc.postDigest(target, d.markdown));
+    if (!url) return;
+    setPosted(url);
+    toast(`Digest posted on #${target}`);
+  };
+
+  return (
+    <div id="digest">
+      <div className="toolbar">
+        <span className="muted" id="digest-summary">
+          {d.from} to {today}: {c.overdue} overdue · {c.waiting} waiting on {c.people} {c.people === 1 ? 'person' : 'people'} · {c.decisions} decision{c.decisions === 1 ? '' : 's'} ·{' '}
+          {c.adopted} adopted, {c.adoptionsOpen} adoption{c.adoptionsOpen === 1 ? '' : 's'} open
+        </span>
+        <Segmented value={mode} onChange={setMode} label="Digest view" options={[['preview', 'Preview'], ['markdown', 'Markdown']]} />
+        <button className="ghost" id="digest-copy" onClick={async () => (await copyText(d.markdown)) && toast('Digest copied as markdown')}>
+          Copy markdown
+        </button>
+        {target ? (
+          <button className="primary" id="digest-post" onClick={post}>
+            Post on #{target}
+          </button>
+        ) : (
+          <button className="ghost" id="digest-settings" onClick={() => go('settings')} title="Settings → Follow-ups → Weekly digest issue">
+            Set an issue to post to…
+          </button>
+        )}
+      </div>
+      {posted && (
+        <p className="muted small" id="digest-posted">
+          Posted. <a href={posted} target="_blank" rel="noreferrer">Open #{target} in GitLab ↗</a>
+        </p>
+      )}
+      <Section title="This week">
+        {mode === 'preview' ? (
+          <MarkdownView className="digest-md" html={mdRender(d.markdown, { item: (i) => byIid.get(i) }).html} />
+        ) : (
+          <pre className="digest-src" id="digest-src">{d.markdown}</pre>
+        )}
+      </Section>
     </div>
   );
 }

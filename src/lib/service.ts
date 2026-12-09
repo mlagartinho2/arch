@@ -442,6 +442,13 @@ export class Service {
     return toItem(await this.gl.updateIssue(it.projectId, it.iid, { description: joinMarkers(next, markers) }));
   }
 
+  /** Posts the weekly digest as a comment on the configured digest issue (Settings → Follow-ups), and returns that issue's web address. */
+  async postDigest(iid: number, markdown: string): Promise<string> {
+    const issue = await this.gl.issue(this.project.id, iid);
+    await this.gl.addNote(this.project.id, iid, markdown);
+    return issue.web_url;
+  }
+
   addNote(it: Item, body: string) {
     return this.gl.addNote(it.projectId, it.iid, body);
   }

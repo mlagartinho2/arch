@@ -781,3 +781,7 @@ span.who { display: inline-flex; align-items: center; gap: 6px; }
 .teams-from-yml { display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
 .teams-from-yml table { border-collapse: collapse; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); }
 .teams-from-yml td { padding: 5px 10px; border-bottom: 1px solid var(--line-2); }
+#digest .toolbar { flex-wrap: wrap; justify-content: flex-start; }
+#digest .toolbar > .muted { flex: 1 1 320px; }
+.digest-md { padding: 4px 16px 12px; }
+.digest-src { margin: 0; padding: 12px 16px; white-space: pre-wrap; font-size: 12.5px; background: var(--panel); border-radius: 8px; }

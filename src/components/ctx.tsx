@@ -10,7 +10,7 @@ export interface CatalogState {
   error?: string;
 }
 
-export type View = 'focus' | 'mine' | 'waiting' | 'decisions' | 'standards' | 'meetings' | 'prepare' | 'capture' | 'settings' | 'topics' | 'matrix';
+export type View = 'focus' | 'mine' | 'waiting' | 'decisions' | 'standards' | 'meetings' | 'prepare' | 'capture' | 'settings' | 'topics' | 'matrix' | 'digest';
 
 /** What the Prepare screen starts from (e.g. "next session of this meeting", "1:1 with Anna"). */
 export interface PrepPreset {
