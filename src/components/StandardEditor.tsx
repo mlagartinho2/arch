@@ -1,5 +1,5 @@
 /* A standard, full screen: the body in the full editor, the change (version, note, status) and details in the side panel. */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { categoryLabel } from '../lib/settings';
 import { bumpVersion, newStandardDoc, nextVersion, renderStandardFile, slug, standardFilePath, standardTemplate, type StandardStatus } from '../lib/standards';
 import type { StandardEntry } from '../lib/standardsService';
@@ -9,9 +9,11 @@ import { countWords, mdRender } from '../editor/markdown';
 import { drafts } from '../editor/drafts';
 import { COMMANDS, insertSnippet } from '../editor/commands';
 import {
-  Banner, ChecksList, DiffView, editorPrefs, FormatTools, goToLine, KeysList, MarkdownView, MenuButton, MOD, OutlineList, PopItem, Segmented, SideTabs,
+  Banner, ChecksList, DiffView, editorPrefs, FormatTools, goToLine, KeysList, MarkdownView, MenuButton, MOD, OutlineList, PopItem, RichEditor, RichSwitch, Segmented, SideTabs,
   timeOf, toggleTaskInView, ToolButton, useEditorPrefs, useSaveShortcut, useScrollSync, type BannerState, type ViewMode,
 } from '../editor/parts';
+import type { RichHandle } from '../editor/rich/RichEditor';
+import type { CommandId } from '../editor/commands';
 import { mentionsIn, useEditorData, useUnknownUsers } from './editorData';
 import { useApp } from './ctx';
 
@@ -65,12 +67,22 @@ export function StandardEditor({
   );
   const editor = useRef<EditorHandle>(null);
   const preview = useRef<HTMLDivElement>(null);
-  const view: ViewMode = prefs.view;
+  const rich = prefs.rich;
+  const richEditor = useRef<RichHandle>(null);
+  // Rich text is already the formatted page: no Split or Preview.
+  const view: ViewMode = rich && (prefs.view === 'split' || prefs.view === 'preview') ? 'write' : prefs.view;
   const set = <K extends keyof Meta>(k: K, v: Meta[K]) => setMeta((x) => ({ ...x, [k]: v }));
 
   const unknown = useUnknownUsers([...mentionsIn(body), ...(meta.owner.trim() ? [meta.owner.replace(/^@/, '')] : [])]);
   const mrs = useMemo(() => (catalog.catalog ? [...catalog.catalog.entries.flatMap((e) => e.proposals), ...catalog.catalog.newProposals].map((p) => ({ iid: p.mr.iid, title: p.mr.title })) : []), [catalog.catalog]);
-  const { completions, knowledge, byIid } = useEditorData('standard', { unknown, mergeRequests: () => mrs });
+  const { completions, knowledge, byIid, richData } = useEditorData('standard', { unknown, mergeRequests: () => mrs });
+  // Back in Markdown: the Markdown editor takes the text the rich text editor wrote.
+  useEffect(() => {
+    if (rich) return;
+    const cm = editor.current?.view();
+    if (cm && cm.state.doc.toString() !== body) editor.current?.setText(body);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rich]);
 
   const dirty = body !== startBody || (saved !== undefined);
   useEffect(() => {
@@ -154,6 +166,8 @@ export function StandardEditor({
 
   const setView = (v: ViewMode) => editorPrefs.set({ view: v });
   const v = () => editor.current?.view() ?? null;
+  /** A toolbar command on whichever editor is showing. */
+  const cmd = (id: CommandId) => { if (rich) richEditor.current?.run(id); else { const x = v(); if (x) COMMANDS[id](x); } };
   const goLine = (line: number) => {
     if (view === 'preview' || view === 'changes') setView('split');
     setTimeout(() => goToLine(editor.current, line));
@@ -178,7 +192,7 @@ export function StandardEditor({
             <code>{path}</code>
           </span>
         </div>
-        <Segmented value={view} onChange={setView} label="View" options={[['write', 'Write'], ['split', 'Split'], ['preview', 'Preview'], ['changes', 'Changes']]} />
+        <Segmented value={view} onChange={setView} label="View" options={rich ? [['write', 'Write'], ['changes', 'Changes']] : [['write', 'Write'], ['split', 'Split'], ['preview', 'Preview'], ['changes', 'Changes']]} />
         <div className="fs-acts">
           <span className={`ed-status-txt${busy ? ' dirty' : ''}`} id="std-status">
             {busy ? 'Opening merge request…' : draftAt ? `Draft saved ${timeOf(draftAt)}` : entry ? `Editing v${m!.version}` : 'New standard'}
@@ -194,6 +208,7 @@ export function StandardEditor({
 
       <FormatTools
         editor={editor}
+        rich={rich ? richEditor : null}
         extraInsert={[
           { id: 'must', label: 'MUST rule', hint: 'Teams **MUST** …', icon: '!' },
           { id: 'should', label: 'SHOULD rule', hint: 'Teams **SHOULD** …', icon: '?' },
@@ -203,9 +218,9 @@ export function StandardEditor({
         extra={({ open, setOpen }) => (
           <div className="tgrp arch">
             <span className="lbl-t">RULES</span>
-            <ToolButton label="+ MUST" title="A rule teams must follow" onClick={() => { const x = v(); if (x) COMMANDS.must(x); }} />
-            <ToolButton label="+ SHOULD" title="A recommendation" onClick={() => { const x = v(); if (x) COMMANDS.should(x); }} />
-            <ToolButton label="+ Example" title="Do / don’t example" onClick={() => { const x = v(); if (x) COMMANDS.example(x); }} />
+            <ToolButton label="+ MUST" title="A rule teams must follow" onClick={() => cmd('must')} />
+            <ToolButton label="+ SHOULD" title="A recommendation" onClick={() => cmd('should')} />
+            <ToolButton label="+ Example" title="Do / don’t example" onClick={() => cmd('example')} />
             <MenuButton
               open={open}
               setOpen={setOpen}
@@ -218,7 +233,7 @@ export function StandardEditor({
                   <>
                     <div className="hd">Insert a section at the cursor</div>
                     {SECTIONS.map(([h, t]) => (
-                      <PopItem key={h} icon="§" label={h} hint={body.includes(`## ${h}`) ? 'already there' : ''} onPick={() => { close(); const x = v(); if (x) insertSnippet(x, `## ${h}\n${t ? '⟨' + t + '⟩' : '⟨⟩'}`, true); }} />
+                      <PopItem key={h} icon="§" label={h} hint={body.includes(`## ${h}`) ? 'already there' : ''} onPick={() => { close(); if (rich) { richEditor.current?.insertSection(h, t); return; } const x = v(); if (x) insertSnippet(x, `## ${h}\n${t ? '⟨' + t + '⟩' : '⟨⟩'}`, true); }} />
                     ))}
                   </>
                 ),
@@ -228,7 +243,8 @@ export function StandardEditor({
         )}
         right={
           <div className="tgrp">
-            <ToolButton label="Wrap" title="Wrap long lines" pressed={prefs.wrap} onClick={() => editorPrefs.set({ wrap: !prefs.wrap })} />
+            <RichSwitch id="std-mode" />
+            {!rich && <ToolButton label="Wrap" title="Wrap long lines" pressed={prefs.wrap} onClick={() => editorPrefs.set({ wrap: !prefs.wrap })} />}
             <ToolButton label={<>Panel {errors ? <span className="badge bad">{errors}</span> : null}</>} title="Change, details, outline and checks" pressed={prefs.side} onClick={() => editorPrefs.set({ side: !prefs.side })} />
           </div>
         }
@@ -258,6 +274,23 @@ export function StandardEditor({
 
       <div className={`ed-body v-${view}${prefs.side ? ' side' : ''}`}>
         <section className="ed-pane ed-src" aria-label="Standard text">
+          {rich && view === 'write' && (
+            <Suspense fallback={<div className="rich-host"><p className="muted">Loading rich text…</p></div>}>
+              <RichEditor
+                ref={richEditor}
+                id="std-rich"
+                initial={body}
+                onChange={setBody}
+                data={richData}
+                knowledge={knowledge}
+                placeholder="Write the standard. Type / for rules, examples and blocks."
+                label="Standard in rich text"
+                autoFocus={Boolean(entry)}
+                onSave={() => latest.current.submit()}
+              />
+            </Suspense>
+          )}
+          <div style={{ display: rich ? 'none' : 'contents' }}>
           <MarkdownEditor
             ref={editor}
             id="std-body"
@@ -273,6 +306,7 @@ export function StandardEditor({
             onCursor={setCursor}
             hooks={{ save: () => latest.current.submit(), togglePreview: () => setView(view === 'preview' ? 'split' : 'preview'), checks: () => checks }}
           />
+          </div>
         </section>
         <section className="ed-pane ed-prev" aria-label="Preview">
           <div className="ed-prev-h">

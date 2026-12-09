@@ -1,5 +1,5 @@
 /* Shared pieces of the full-screen editors: preferences, toolbar, popovers, side panel, diff, preview, status bar. */
-import { forwardRef, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode, type RefObject } from 'react';
+import { forwardRef, lazy, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode, type RefObject } from 'react';
 import { closeSearchPanel, openSearchPanel, searchPanelOpen } from '@codemirror/search';
 import type { EditorView } from '@codemirror/view';
 import { codeBlock, COMMANDS, insertTable, tableOp, type CommandId } from './commands';
@@ -33,6 +33,19 @@ export const editorPrefs = {
   subscribe(l: () => void) { listeners.add(l); return () => { listeners.delete(l); }; },
 };
 export const useEditorPrefs = () => useSyncExternalStore(editorPrefs.subscribe, editorPrefs.get);
+
+/** The rich text editor (ProseMirror) is loaded the first time someone switches to it. */
+export const RichEditor = lazy(() => import('./rich/RichEditor'));
+
+/** Markdown / Rich text: one choice for every editor that offers it (descriptions, comments, standards), kept per browser. */
+export function RichSwitch({ id }: { id: string }) {
+  const rich = useEditorPrefs().rich;
+  return (
+    <span id={id} className="rich-switch" title="Edit the formatted text, or the Markdown GitLab stores. Arch remembers your choice in this browser.">
+      <Segmented value={rich ? 'rich' : 'md'} onChange={(m) => editorPrefs.set({ rich: m === 'rich' })} label="Editing mode" options={[['md', 'Markdown'], ['rich', 'Rich text']]} />
+    </span>
+  );
+}
 
 export const MOD = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl';
 
@@ -160,7 +173,7 @@ const INSERT: { id: CommandId; label: string; hint: string; icon: string }[] = [
   { id: 'footnote', label: 'Footnote', hint: 'Numbered note at the end', icon: '¹' }, { id: 'toc', label: 'Table of contents', hint: 'From the headings', icon: '☰' },
   { id: 'date', label: "Today's date", hint: 'YYYY-MM-DD', icon: '📅' }, { id: 'kbd', label: 'Keyboard key', hint: '<kbd>', icon: '⌨' },
 ];
-const CODE_LANGS = ['plaintext', 'bash', 'json', 'yaml', 'typescript', 'java', 'python', 'sql', 'xml', 'dockerfile', 'hcl'];
+export const CODE_LANGS = ['plaintext', 'bash', 'json', 'yaml', 'typescript', 'java', 'python', 'sql', 'xml', 'dockerfile', 'hcl'];
 
 /**
  * The formatting toolbar shared by every editor. `extra` adds groups (Arch lines, standard rules)

@@ -1,5 +1,5 @@
 /* An item, full screen: title and properties, the description in the full editor, activity with a comment composer, and a rail. */
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import type { GlNote } from '../lib/gitlab';
 import { getMarker, isTrackable, meetingUpdates, UPDATE_LABEL, updateProblem, type Item } from '../lib/model';
 import { parseMeeting } from '../lib/parser';
@@ -10,7 +10,7 @@ import { MarkdownEditor, type EditorHandle } from '../editor/MarkdownEditor';
 import { checkMarkdown } from '../editor/checks';
 import { mdRender } from '../editor/markdown';
 import { drafts } from '../editor/drafts';
-import { Banner, DiffView, editorPrefs, FormatTools, MarkdownView, MOD, Popover, Segmented, timeOf, toggleTaskInView, ToolButton, useEditorPrefs, useSaveShortcut, type BannerState } from '../editor/parts';
+import { Banner, DiffView, FormatTools, MarkdownView, MOD, Popover, RichEditor, RichSwitch, Segmented, timeOf, toggleTaskInView, ToolButton, useEditorPrefs, useSaveShortcut, type BannerState } from '../editor/parts';
 import type { RichHandle } from '../editor/rich/RichEditor';
 import { mentionsIn, useEditorData, useUnknownUsers } from './editorData';
 import { CampaignLink, TopicsProp } from './Topics';
@@ -18,9 +18,6 @@ import { useApp, type FullFocus } from './ctx';
 import { ItemList } from './ItemRow';
 import { Avatar, Due, KindTag } from './ui';
 import { humanDue } from '../lib/dates';
-
-/** The rich text editor (ProseMirror) is loaded the first time someone switches to it. */
-const RichEditor = lazy(() => import('../editor/rich/RichEditor'));
 
 const ago = (iso: string, today: string) => {
   const n = daysBetween(iso.slice(0, 10), today);
@@ -500,11 +497,7 @@ function DescriptionCard({ item, startEditing }: { item: Item; startEditing: boo
 
   const checks = checkMarkdown(text);
   const view = rich && mode === 'preview' ? 'write' : mode;
-  const modeSwitch = (
-    <span id="desc-mode" className="rich-switch" title="Edit the formatted text, or the Markdown GitLab stores. Arch remembers your choice in this browser.">
-      <Segmented value={rich ? 'rich' : 'md'} onChange={(m) => editorPrefs.set({ rich: m === 'rich' })} label="Editing mode" options={[['md', 'Markdown'], ['rich', 'Rich text']]} />
-    </span>
-  );
+  const modeSwitch = <RichSwitch id="desc-mode" />;
   return (
     <div className="ed-card tall" id="desc-card">
       <div className="ed-card-h">
@@ -685,9 +678,19 @@ function Composer({ item, autoFocus, onPosted }: { item: Item; autoFocus: boolea
   const [close, setClose] = useState(false);
   const [posting, setPosting] = useState(false);
   const editor = useRef<EditorHandle>(null);
+  const richEditor = useRef<RichHandle>(null);
+  const rich = useEditorPrefs().rich;
   const unknown = useUnknownUsers(mentionsIn(text));
-  const { completions, knowledge, byIid } = useEditorData('comment', { unknown });
+  const { completions, knowledge, byIid, richData } = useEditorData('comment', { unknown });
   const trackable = isTrackable(item) && item.open;
+  const view = rich ? 'write' : mode;
+  // Back in Markdown: the Markdown editor takes the text the rich text editor wrote.
+  useEffect(() => {
+    if (rich) return;
+    const v = editor.current?.view();
+    if (v && v.state.doc.toString() !== text) editor.current?.setText(text);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rich]);
 
   useEffect(() => {
     const t = setTimeout(() => (text.trim() ? drafts.put(ck, { content: text, base: '', at: Date.now() }) : drafts.drop(ck)), 400);
@@ -710,6 +713,7 @@ function Composer({ item, autoFocus, onPosted }: { item: Item; autoFocus: boolea
     drafts.drop(ck);
     setText('');
     editor.current?.setText('');
+    richEditor.current?.setText('');
     setPush(false);
     setClose(false);
     onPosted();
@@ -721,15 +725,33 @@ function Composer({ item, autoFocus, onPosted }: { item: Item; autoFocus: boolea
     <div className={`ed-card composer${big ? ' big' : ''}`} id="composer">
       <FormatTools
         editor={editor}
+        rich={rich ? richEditor : null}
         compact
         right={
           <div className="tgrp">
-            <Segmented value={mode} onChange={setMode} label="Comment view" options={[['write', 'Write'], ['preview', 'Preview']]} />
+            <RichSwitch id="comment-mode" />
+            {!rich && <Segmented value={mode} onChange={setMode} label="Comment view" options={[['write', 'Write'], ['preview', 'Preview']]} />}
             <ToolButton label={big ? '⤡' : '⤢'} title={big ? 'Smaller' : 'Expand'} onClick={() => setBig(!big)} />
           </div>
         }
       />
-      <div style={{ display: mode === 'write' ? 'contents' : 'none' }}>
+      {rich && (
+        <Suspense fallback={<div className="rich-host"><p className="muted">Loading rich text…</p></div>}>
+          <RichEditor
+            ref={richEditor}
+            id="comment-rich"
+            initial={text}
+            onChange={setText}
+            data={richData}
+            knowledge={knowledge}
+            placeholder={`Write a comment. @ mentions notify people in GitLab. ${MOD}+Enter to post.`}
+            label="Comment in rich text"
+            autoFocus={autoFocus}
+            onSave={() => latest.current.submit()}
+          />
+        </Suspense>
+      )}
+      <div style={{ display: view === 'write' && !rich ? 'contents' : 'none' }}>
         <MarkdownEditor
           ref={editor}
           id="comment-editor"
@@ -745,7 +767,7 @@ function Composer({ item, autoFocus, onPosted }: { item: Item; autoFocus: boolea
           hooks={{ submit: () => latest.current.submit(), save: () => latest.current.submit() }}
         />
       </div>
-      {mode === 'preview' && (
+      {view === 'preview' && (
         <div className="ed-card-prev">
           {text.trim() ? <MarkdownView className="compact" html={mdRender(text, { item: (i) => byIid.get(i) }).html} /> : <p className="muted">Nothing to preview.</p>}
         </div>

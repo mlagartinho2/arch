@@ -9,6 +9,7 @@ import {
   moveTableColumn, moveTableRow, selectedRect, TableMap,
 } from 'prosemirror-tables';
 import { todayIso } from '../../lib/dates';
+import { markdownFragment } from './markdown';
 import { richSchema as S } from './schema';
 
 /* ---------- lists ---------- */
@@ -255,12 +256,73 @@ export function normalizeTables(state: EditorState): Transaction | null {
   return tr;
 }
 
+/* ---------- callouts, collapsible sections, standard rules ---------- */
+
+export const CALLOUTS = ['note', 'tip', 'important', 'warning', 'caution'] as const;
+const CALLOUT_TEXT: Record<string, string> = {
+  note: 'Useful information', tip: 'A helpful suggestion', important: 'Something readers must know', warning: 'Something that needs attention', caution: 'A risk or a negative outcome',
+};
+
+/** Selects the whole text of the textblock holding the cursor (so typing replaces a placeholder). */
+function selectBlockText(tr: Transaction) {
+  const $c = tr.selection.$from;
+  tr.setSelection(TextSelection.create(tr.doc, $c.start(), $c.end()));
+  return tr;
+}
+
+/** Inserts a callout of the kind, or changes the kind of the callout holding the cursor. */
+export const insertCallout = (kind: string): Command => (state, dispatch) => {
+  const { $from } = state.selection;
+  for (let d = $from.depth; d > 0; d--) {
+    const n = $from.node(d);
+    if (n.type === S.nodes.callout) {
+      if (dispatch) dispatch(state.tr.setNodeMarkup($from.before(d), undefined, { ...n.attrs, kind }));
+      return true;
+    }
+  }
+  return insertBlocks(state, dispatch && ((tr) => dispatch(selectBlockText(tr))), [S.nodes.callout.create({ kind }, S.nodes.paragraph.create(null, S.text(CALLOUT_TEXT[kind] ?? 'Text')))]);
+};
+
+export const insertDetails: Command = (state, dispatch) =>
+  insertBlocks(state, dispatch && ((tr) => dispatch(selectBlockText(tr))), [
+    S.nodes.details.create(null, [S.nodes.details_summary.create(null, S.text('Summary')), S.nodes.paragraph.create(null, S.text('Hidden content'))]),
+  ]);
+
+/** Enter in a section's summary moves to the start of its content. */
+export const summaryEnter: Command = (state, dispatch) => {
+  const { $from } = state.selection;
+  if ($from.parent.type !== S.nodes.details_summary) return false;
+  if (dispatch) dispatch(state.tr.setSelection(TextSelection.near(state.doc.resolve($from.after() + 1))).scrollIntoView());
+  return true;
+};
+
+/** A standard's rule as a bullet: "Teams **MUST** …", with the placeholder selected. */
+const rule = (word: string): Command => (state, dispatch) => {
+  const item = S.nodes.list_item.create(null, S.nodes.paragraph.create(null, [S.text('Teams '), S.text(word, [S.marks.strong.create()]), S.text(' …')]));
+  return insertBlocks(state, dispatch && ((tr) => {
+    const $c = tr.selection.$from;
+    tr.setSelection(TextSelection.create(tr.doc, $c.end() - 1, $c.end()));
+    dispatch(tr);
+  }), [S.nodes.bullet_list.create(null, item)]);
+};
+
+const strong = (t: string) => S.nodes.paragraph.create(null, S.text(t, [S.marks.strong.create()]));
+export const insertExample: Command = (state, dispatch) =>
+  insertBlocks(state, dispatch, [strong('Do'), S.nodes.code_block.create(), strong('Don’t'), S.nodes.code_block.create()]);
+
+/** A standard section: "## Heading" and a paragraph to write in. */
+export const insertSection = (heading: string, text: string): Command => (state, dispatch) =>
+  insertBlocks(state, dispatch && ((tr) => {
+    const $c = tr.selection.$from;
+    tr.setSelection(TextSelection.near(tr.doc.resolve($c.after() + 1)));
+    dispatch(selectBlockText(tr));
+  }), [S.nodes.heading.create({ level: 2 }, S.text(heading)), ...(text ? nodesOf(markdownFragment(text)) : [S.nodes.paragraph.create()])]);
+const nodesOf = (f: Fragment) => { const out: Node[] = []; f.forEach((n) => out.push(n)); return out; };
+
 /* ---------- the toolbar's commands ---------- */
 
 const SNIPPETS: Record<string, string> = {
-  note: '> [!NOTE]\n> Useful information', tip: '> [!TIP]\n> A helpful suggestion', important: '> [!IMPORTANT]\n> Something readers must know',
-  warning: '> [!WARNING]\n> Something that needs attention', caution: '> [!CAUTION]\n> A risk or a negative outcome',
-  details: '<details>\n<summary>Summary</summary>\n\nHidden content\n\n</details>', toc: '[[_TOC_]]', footnote: 'Text with a footnote[^1].\n\n[^1]: The footnote.',
+  toc: '[[_TOC_]]', footnote: 'Text with a footnote[^1].\n\n[^1]: The footnote.',
 };
 const MERMAID = 'graph LR\n  A[Start] --> B[Next step]\n  B --> C{Decision}\n  C -->|Yes| D[Done]\n  C -->|No| B';
 
@@ -276,8 +338,27 @@ export const RICH_COMMANDS: Record<string, Command> = {
   mention: insertText('@'), issue: insertText('#'),
   h0: setHeading(0), h1: setHeading(1), h2: setHeading(2), h3: setHeading(3), h4: setHeading(4), h5: setHeading(5), h6: setHeading(6),
   ...Object.fromEntries(Object.entries(SNIPPETS).map(([k, v]) => [k, insertRaw(v)])),
+  ...Object.fromEntries(CALLOUTS.map((k) => [k, insertCallout(k)])),
+  details: insertDetails,
+  must: rule('MUST'), should: rule('SHOULD'), may: rule('MAY'), example: insertExample,
 };
 
 /** Leaves a code block or Markdown block with Mod+Enter (adds a paragraph after it). */
+/** Ctrl+Enter in a callout, collapsible section or quote: a new paragraph after the box. */
+export const exitBox: Command = (state, dispatch) => {
+  const { $from } = state.selection;
+  for (let d = $from.depth - 1; d > 0; d--) {
+    const n = $from.node(d);
+    if (n.type !== S.nodes.callout && n.type !== S.nodes.details && n.type !== S.nodes.blockquote) continue;
+    if (dispatch) {
+      const at = $from.after(d);
+      const tr = state.tr.insert(at, S.nodes.paragraph.create());
+      dispatch(tr.setSelection(TextSelection.create(tr.doc, at + 1)).scrollIntoView());
+    }
+    return true;
+  }
+  return false;
+};
+
 export const exitBlock: Command = chainCommands(exitCode);
 export { sinkListItem, liftListItem };
