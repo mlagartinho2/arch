@@ -8,14 +8,17 @@ import { findAnchor, type Heading } from './markdown';
 import { renderDiagrams } from './diagrams';
 import type { Check } from './checks';
 import type { EditorHandle } from './MarkdownEditor';
+import type { RichHandle } from './rich/RichEditor';
+import type { RichTableOp } from './rich/commands';
 import DOMPurify from 'dompurify';
 
 /* ---------- preferences (per browser) ---------- */
 
 export type ViewMode = 'write' | 'split' | 'preview' | 'changes';
-export interface EditorPrefs { view: ViewMode; side: boolean; wrap: boolean; lineNumbers: boolean; syncScroll: boolean }
+/** `rich`: descriptions open in rich text instead of Markdown. */
+export interface EditorPrefs { view: ViewMode; side: boolean; wrap: boolean; lineNumbers: boolean; syncScroll: boolean; rich: boolean }
 const PREFS_KEY = 'arch.editor-prefs.v1';
-const defaults: EditorPrefs = { view: 'split', side: true, wrap: true, lineNumbers: true, syncScroll: true };
+const defaults: EditorPrefs = { view: 'split', side: true, wrap: true, lineNumbers: true, syncScroll: true, rich: false };
 let prefs: EditorPrefs = (() => {
   try { return { ...defaults, ...JSON.parse(localStorage.getItem(PREFS_KEY) || '{}') }; } catch { return defaults; }
 })();
@@ -164,17 +167,23 @@ const CODE_LANGS = ['plaintext', 'bash', 'json', 'yaml', 'typescript', 'java', '
  * after the formatting ones; `right` goes at the end of the bar.
  */
 export function FormatTools({
-  editor, compact, extra, right, extraInsert,
+  editor, compact, extra, right, extraInsert, rich,
 }: {
   editor: RefObject<EditorHandle>;
   compact?: boolean;
+  /** When set, the buttons act on the rich text editor instead of the Markdown one. */
+  rich?: RefObject<RichHandle> | null;
   extra?: (menu: { open: string | null; setOpen: (k: string | null) => void }) => ReactNode;
   right?: ReactNode;
   extraInsert?: { id: CommandId; label: string; hint: string; icon: string }[];
 }) {
   const [open, setOpen] = useState<string | null>(null);
   const v = () => editor.current?.view() ?? null;
-  const cmd = (id: CommandId) => { const view = v(); if (view) { COMMANDS[id](view); view.focus(); } };
+  const r = () => rich?.current ?? null;
+  const cmd = (id: CommandId) => {
+    if (rich) { if (!r()?.run(id)) alertInline('Not available in rich text. Switch to Markdown for this.'); return; }
+    const view = v(); if (view) { COMMANDS[id](view); view.focus(); }
+  };
   const tb = (id: CommandId, label: ReactNode, title: string) => <ToolButton key={id} label={label} title={title} onClick={() => cmd(id)} />;
   const heading: MenuDef = {
     key: 'heading', label: <b>H</b>, title: 'Heading',
@@ -186,17 +195,21 @@ export function FormatTools({
     key: 'table', label: '▦', title: 'Table',
     render: (close) => (
       <>
-        <TablePicker onPick={(c, r) => { close(); const view = v(); if (view) insertTable(view, c, r); }} />
+        <TablePicker onPick={(c, rows) => { close(); if (rich) { r()?.insertTable(c, rows); return; } const view = v(); if (view) insertTable(view, c, rows); }} />
         <div className="hd">At the cursor</div>
-        {([['rowBelow', 'Insert row below'], ['rowAbove', 'Insert row above'], ['colRight', 'Insert column right'], ['delRow', 'Delete row'], ['delCol', 'Delete column'], ['format', 'Tidy the table']] as const).map(([op, l]) => (
-          <PopItem key={op} label={l} onPick={() => { close(); const view = v(); if (view) { const err = tableOp(view, op); if (err) alertInline(err); } }} />
+        {([['rowBelow', 'Insert row below'], ['rowAbove', 'Insert row above'], ['colRight', 'Insert column right'], ['delRow', 'Delete row'], ['delCol', 'Delete column'], ['format', 'Tidy the table']] as const).filter(([op]) => !rich || op !== 'format').map(([op, l]) => (
+          <PopItem key={op} label={l} onPick={() => {
+            close();
+            if (rich) { if (!r()?.tableOp(op as RichTableOp)) alertInline('Put the cursor in a table first.'); return; }
+            const view = v(); if (view) { const err = tableOp(view, op); if (err) alertInline(err); }
+          }} />
         ))}
       </>
     ),
   };
   const code: MenuDef = {
     key: 'code', label: '{ }', title: 'Code block',
-    render: (close) => <><div className="hd">Language</div>{CODE_LANGS.map((l) => <PopItem key={l} label={l} onPick={() => { close(); const view = v(); if (view) codeBlock(view, l === 'plaintext' ? '' : l); }} />)}</>,
+    render: (close) => <><div className="hd">Language</div>{CODE_LANGS.map((l) => <PopItem key={l} label={l} onPick={() => { close(); if (rich) { r()?.codeBlock(l === 'plaintext' ? '' : l); return; } const view = v(); if (view) codeBlock(view, l === 'plaintext' ? '' : l); }} />)}</>,
   };
   const insert: MenuDef = {
     key: 'insert', label: <>+ Insert</>, title: 'Insert callouts, sections and more', wide: true,
@@ -227,7 +240,7 @@ export function FormatTools({
       </div>
       {extra?.({ open, setOpen })}
       <span className="tspacer" />
-      {!compact && <div className="tgrp"><ToolButton label="Find" title={`Find and replace (${MOD}+F)`} onClick={find} /></div>}
+      {!compact && !rich && <div className="tgrp"><ToolButton label="Find" title={`Find and replace (${MOD}+F)`} onClick={find} /></div>}
       {right}
     </div>
   );
