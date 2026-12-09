@@ -5,6 +5,7 @@ import { startCompletion } from '@codemirror/autocomplete';
 import { redo, undo } from '@codemirror/commands';
 import { todayIso } from '../lib/dates';
 import { LIST_RE } from './markdown';
+import { DIAGRAMS, diagramFence } from './mermaid';
 import { applyTableOp, cellPos, newTable, stepCell, tableAt, tableText, type Align, type TableModel, type TableOp } from './tables';
 
 const main = (v: EditorView) => v.state.selection.main;
@@ -225,9 +226,11 @@ export const UPDATE_OPS = [
 export const updateLine = (view: EditorView, kw: string) => insertLine(view, `${kw} #`, true);
 
 /* ---- registry used by the toolbar, the slash menu and shortcuts ---- */
+/** The diagram templates (mermaid.ts); 'mermaid' is the flowchart, as before. */
+export type DiagramId = 'mermaid' | 'mermaidSeq' | 'mermaidC4Context' | 'mermaidC4Container' | 'mermaidState' | 'mermaidEr' | 'mermaidTimeline' | 'mermaidArch';
 export type CommandId =
   | 'undo' | 'redo' | 'bold' | 'italic' | 'strike' | 'code' | 'mark' | 'kbd' | 'ul' | 'ol' | 'task' | 'quote' | 'indent' | 'outdent'
-  | 'link' | 'hr' | 'codeblock' | 'table3' | 'mermaid' | 'details' | 'toc' | 'footnote' | 'date'
+  | 'link' | 'hr' | 'codeblock' | 'table3' | DiagramId | 'details' | 'toc' | 'footnote' | 'date'
   | 'note' | 'tip' | 'important' | 'warning' | 'caution' | 'mention' | 'issue' | 'mr'
   | 'h0' | 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6'
   | 'action' | 'todo' | 'decision' | 'standard' | 'due' | 'done' | 'update' | 'push' | 'drop' | 'adopted'
@@ -240,7 +243,7 @@ export const COMMANDS: Record<CommandId, (v: EditorView) => void> = {
   ul: (v) => toggleList(v, 'ul'), ol: (v) => toggleList(v, 'ol'), task: (v) => toggleList(v, 'task'), quote: (v) => toggleList(v, 'quote'),
   indent: (v) => indentList(v, 1), outdent: (v) => indentList(v, -1), link, hr: (v) => insertSnippet(v, '---', true), codeblock: (v) => codeBlock(v),
   table3: (v) => insertTable(v, 3, 2),
-  mermaid: (v) => insertSnippet(v, '```mermaid\ngraph LR\n  A[⟨Start⟩] --> B[Next step]\n  B --> C{Decision}\n  C -->|Yes| D[Done]\n  C -->|No| B\n```', true),
+  ...(Object.fromEntries(DIAGRAMS.map((d) => [d.id, (v: EditorView) => insertSnippet(v, diagramFence(d.src), true)])) as Record<DiagramId, (v: EditorView) => void>),
   details: (v) => insertSnippet(v, '<details>\n<summary>⟨Summary⟩</summary>\n\nHidden content\n\n</details>', true),
   toc: (v) => insertSnippet(v, '[[_TOC_]]', true), footnote, date: (v) => insertSnippet(v, todayIso()),
   note: (v) => insertSnippet(v, '> [!NOTE]\n> ⟨Useful information⟩', true), tip: (v) => insertSnippet(v, '> [!TIP]\n> ⟨A helpful suggestion⟩', true),

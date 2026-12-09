@@ -6,6 +6,7 @@ import { codeBlock, COMMANDS, insertTable, tableOp, type CommandId } from './com
 import { collapseDiff, diffStats, lineDiff } from './diff';
 import { findAnchor, type Heading } from './markdown';
 import { renderDiagrams } from './diagrams';
+import { DIAGRAMS } from './mermaid';
 import type { Check } from './checks';
 import type { EditorHandle } from './MarkdownEditor';
 import type { RichHandle } from './rich/RichEditor';
@@ -169,7 +170,7 @@ export function MenuButton({ menu, open, setOpen }: { menu: MenuDef; open: strin
 const INSERT: { id: CommandId; label: string; hint: string; icon: string }[] = [
   { id: 'note', label: 'Note', hint: 'Blue callout', icon: 'ⓘ' }, { id: 'warning', label: 'Warning', hint: 'Amber callout', icon: '⚠' },
   { id: 'tip', label: 'Tip', hint: 'Green callout', icon: '✦' }, { id: 'caution', label: 'Caution', hint: 'Red callout', icon: '⛔' },
-  { id: 'details', label: 'Collapsible section', hint: 'Hidden until expanded', icon: '▸' }, { id: 'mermaid', label: 'Flowchart', hint: 'Mermaid diagram', icon: '⇄' },
+  { id: 'details', label: 'Collapsible section', hint: 'Hidden until expanded', icon: '▸' },
   { id: 'footnote', label: 'Footnote', hint: 'Numbered note at the end', icon: '¹' }, { id: 'toc', label: 'Table of contents', hint: 'From the headings', icon: '☰' },
   { id: 'date', label: "Today's date", hint: 'YYYY-MM-DD', icon: '📅' }, { id: 'kbd', label: 'Keyboard key', hint: '<kbd>', icon: '⌨' },
 ];
@@ -226,7 +227,13 @@ export function FormatTools({
   };
   const insert: MenuDef = {
     key: 'insert', label: <>+ Insert</>, title: 'Insert callouts, sections and more', wide: true,
-    render: (close) => [...(extraInsert ?? []), ...INSERT].map((s) => <PopItem key={s.id} icon={s.icon} label={s.label} hint={s.hint} onPick={() => { close(); cmd(s.id); }} />),
+    render: (close) => (
+      <>
+        {[...(extraInsert ?? []), ...INSERT].map((s) => <PopItem key={s.id} icon={s.icon} label={s.label} hint={s.hint} onPick={() => { close(); cmd(s.id); }} />)}
+        <div className="hd">Diagrams (Mermaid)</div>
+        {DIAGRAMS.map((s) => <PopItem key={s.id} icon={s.icon} label={s.label} hint={s.hint} onPick={() => { close(); cmd(s.id); }} />)}
+      </>
+    ),
   };
   const find = () => { const view = v(); if (!view) return; if (searchPanelOpen(view.state)) closeSearchPanel(view); else openSearchPanel(view); };
   return (

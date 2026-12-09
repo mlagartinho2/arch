@@ -17,6 +17,7 @@ import { Decoration, DecorationSet, EditorView, type NodeView } from 'prosemirro
 import { isInTable, tableEditing } from 'prosemirror-tables';
 import { dueTokens, slashFor, type EditorMode, type ItemRef, type Person } from '../completions';
 import { renderDiagrams } from '../diagrams';
+import { DIAGRAMS, diagramKind } from '../mermaid';
 import { CODE_LANGS } from '../parts';
 import type { ArchKnowledge } from '../setup';
 import { CALLOUTS, codeBlock, exitBlock, exitBox, insertSection, insertTable, liftListItem, normalizeTables, RICH_COMMANDS, setHeading, sinkListItem, summaryEnter, TABLE_OPS, tableTab, toggleList, toggleQuote, type RichTableOp } from './commands';
@@ -158,20 +159,88 @@ class CalloutView implements NodeView {
   ignoreMutation(m: MutationRecord | { type: 'selection'; target: globalThis.Node }) { return !this.contentDOM.contains(m.target); }
 }
 
-/* ---------- code blocks: a language menu, and Mermaid drawn under its code ---------- */
+/* ---------- code blocks: a language menu; Mermaid diagrams shown as their drawing, code beside it while editing ---------- */
+
+const isDiagram = (n: Node | null | undefined) => !!n && n.type === S.nodes.code_block && n.attrs.language === 'mermaid';
+
+/** The Mermaid code block holding the cursor, if any. */
+function diagramAt(state: EditorState): { pos: number; node: Node } | null {
+  const { $from } = state.selection;
+  for (let d = $from.depth; d > 0; d--) if (isDiagram($from.node(d))) return { pos: $from.before(d), node: $from.node(d) };
+  return null;
+}
+
+/** Leaves the diagram's code: the cursor goes to the start of what follows (a new paragraph at the end of the doc). */
+const leaveDiagram: Command = (state, dispatch) => {
+  const at = diagramAt(state);
+  if (!at) return false;
+  if (dispatch) {
+    const after = at.pos + at.node.nodeSize;
+    const tr = state.tr;
+    if (after >= tr.doc.content.size || !tr.doc.resolve(after).nodeAfter?.isTextblock) tr.insert(after, S.nodes.paragraph.create());
+    dispatch(tr.setSelection(TextSelection.create(tr.doc, after + 1)).scrollIntoView());
+  }
+  return true;
+};
+
+const MERMAID_KW = /^(\s*)(flowchart|graph|sequenceDiagram|stateDiagram(?:-v2)?|erDiagram|classDiagram|timeline|architecture-beta|C4\w+|gantt|pie|mindmap|gitGraph|journey|participant|actor|subgraph|end|loop|alt|else|opt|par|and|critical|break|rect|note|Note|title|section|direction|classDef|class|style|linkStyle|click|state|group|service|junction|Person(?:_Ext)?|System(?:_Ext|Db|Queue)?(?:_Ext)?|Container(?:Db|Queue)?(?:_Ext)?|Component(?:Db|Queue)?(?:_Ext)?|Boundary|Enterprise_Boundary|System_Boundary|Container_Boundary|Rel\w*)\b/;
+
+/** Marks the diagram holding the cursor as being edited, and colours Mermaid keywords, labels and comments. */
+const diagramKey = new PluginKey<DecorationSet>('arch-diagrams');
+function diagramsPlugin() {
+  const syntax = (doc: Node) => {
+    const decos: Decoration[] = [];
+    doc.descendants((node, pos) => {
+      if (!isDiagram(node)) return !node.isTextblock;
+      let at = pos + 1;
+      for (const line of node.textContent.split('\n')) {
+        const c = line.indexOf('%%');
+        if (c >= 0) decos.push(Decoration.inline(at + c, at + line.length, { class: 'mk-c' }));
+        const code = c >= 0 ? line.slice(0, c) : line;
+        const k = MERMAID_KW.exec(code);
+        if (k) decos.push(Decoration.inline(at + k[1].length, at + k[1].length + k[2].length, { class: 'mk-k' }));
+        const colon = code.indexOf(':');
+        if (colon >= 0 && colon < code.length - 1 && !/^\s*\w+:[LRTB]\b/.test(code)) decos.push(Decoration.inline(at + colon + 1, at + code.length, { class: 'mk-s' }));
+        const quoted = /"[^"]*"/g;
+        for (const q of code.matchAll(quoted)) decos.push(Decoration.inline(at + q.index!, at + q.index! + q[0].length, { class: 'mk-s' }));
+        at += line.length + 1;
+      }
+      return false;
+    });
+    return DecorationSet.create(doc, decos);
+  };
+  return new Plugin<DecorationSet>({
+    key: diagramKey,
+    state: { init: (_c, s) => syntax(s.doc), apply: (tr, old, _o, s) => (tr.docChanged ? syntax(s.doc) : old) },
+    props: {
+      decorations: (s) => {
+        const base = diagramKey.getState(s)!;
+        const at = diagramAt(s);
+        return at ? base.add(s.doc, [Decoration.node(at.pos, at.pos + at.node.nodeSize, {}, { diagramEdit: true })]) : base;
+      },
+    },
+  });
+}
 
 class CodeBlockView implements NodeView {
   dom: HTMLElement;
   contentDOM: HTMLElement;
   private pick: HTMLSelectElement;
+  private kind: HTMLElement;
+  private gutter: HTMLElement;
+  private errLine: HTMLElement;
   private diagram: HTMLElement;
   private timer = 0;
-  constructor(private node: Node, view: EditorView, getPos: () => number | undefined) {
+  private editing = false;
+  private lines = 0;
+  constructor(private node: Node, private view: EditorView, private getPos: () => number | undefined, decorations: readonly Decoration[]) {
     this.dom = document.createElement('div');
     this.dom.className = 'rich-codeblock';
     const head = document.createElement('div');
     head.className = 'rich-code-h';
     head.contentEditable = 'false';
+    this.kind = document.createElement('span');
+    this.kind.className = 'rich-dg-kind';
     this.pick = document.createElement('select');
     this.pick.setAttribute('aria-label', 'Code language');
     this.pick.addEventListener('change', () => {
@@ -179,16 +248,64 @@ class CodeBlockView implements NodeView {
       if (pos !== undefined) view.dispatch(view.state.tr.setNodeMarkup(pos, undefined, { ...this.node.attrs, language: this.pick.value === 'plaintext' ? '' : this.pick.value }));
       view.focus();
     });
-    head.appendChild(this.pick);
+    const spacer = document.createElement('span');
+    spacer.className = 'sp';
+    const edit = this.button('✎ Edit diagram', 'ghost xs rich-dg-edit', () => this.startEditing());
+    const done = this.button('Done', 'primary xs rich-dg-done', () => { leaveDiagram(view.state, view.dispatch); view.focus(); });
+    head.append(this.kind, this.pick, spacer, edit, done);
+    const body = document.createElement('div');
+    body.className = 'rich-code-body';
+    const src = document.createElement('div');
+    src.className = 'rich-code-src';
+    this.gutter = document.createElement('div');
+    this.gutter.className = 'rich-gutter';
+    this.gutter.contentEditable = 'false';
+    this.errLine = document.createElement('div');
+    this.errLine.className = 'rich-err-line';
+    this.errLine.contentEditable = 'false';
+    this.errLine.hidden = true;
     const pre = document.createElement('pre');
     pre.className = 'rich-code';
     this.contentDOM = document.createElement('code');
     pre.appendChild(this.contentDOM);
+    src.append(this.gutter, this.errLine, pre);
     this.diagram = document.createElement('div');
     this.diagram.className = 'rich-diagram';
     this.diagram.contentEditable = 'false';
-    this.dom.append(head, pre, this.diagram);
+    this.diagram.title = 'Double-click to edit';
+    this.diagram.addEventListener('dblclick', () => this.startEditing());
+    this.diagram.addEventListener('diagram-error', (e) => this.markError((e as CustomEvent<{ line?: number }>).detail.line));
+    body.append(src, this.diagram);
+    this.dom.append(head, body);
+    this.editing = decorations.some((d) => (d.spec as { diagramEdit?: boolean }).diagramEdit);
     this.sync(true);
+  }
+  private button(label: string, cls: string, onClick: () => void) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = cls;
+    b.textContent = label;
+    b.addEventListener('mousedown', (e) => e.preventDefault());
+    b.addEventListener('click', onClick);
+    return b;
+  }
+  /** Puts the cursor at the end of the diagram's code, which opens it beside the drawing. */
+  private startEditing() {
+    const pos = this.getPos();
+    if (pos === undefined) return;
+    const { state } = this.view;
+    this.view.dispatch(state.tr.setSelection(TextSelection.create(state.doc, pos + 1 + this.node.content.size)).scrollIntoView());
+    this.view.focus();
+  }
+  private markError(line?: number) {
+    if (!line) { this.errLine.hidden = true; return; }
+    const cs = getComputedStyle(this.contentDOM);
+    const lh = parseFloat(cs.lineHeight) || 20;
+    const top = (this.contentDOM.parentElement?.offsetTop ?? 0) + parseFloat(getComputedStyle(this.contentDOM.parentElement!).paddingTop || '0');
+    this.errLine.style.top = `${top + (line - 1) * lh}px`;
+    this.errLine.style.height = `${lh}px`;
+    this.errLine.title = `Line ${line}`;
+    this.errLine.hidden = false;
   }
   private sync(force = false, before?: Node) {
     const lang = this.node.attrs.language || 'plaintext';
@@ -198,8 +315,16 @@ class CodeBlockView implements NodeView {
     }
     this.pick.value = lang;
     const mermaid = lang === 'mermaid';
+    const text = this.node.textContent;
+    this.dom.classList.toggle('rich-mermaid', mermaid);
+    this.dom.classList.toggle('editing', mermaid && this.editing);
+    this.kind.textContent = mermaid ? `${diagramKind(text)} · Mermaid` : '';
     this.diagram.hidden = !mermaid;
-    if (mermaid && (force || !before || before.textContent !== this.node.textContent || before.attrs.language !== 'mermaid')) {
+    if (mermaid) {
+      const n = text.split('\n').length;
+      if (this.lines !== n) { this.lines = n; this.gutter.textContent = Array.from({ length: n }, (_, i) => i + 1).join('\n'); }
+    }
+    if (mermaid && (force || !before || before.textContent !== text || before.attrs.language !== 'mermaid')) {
       clearTimeout(this.timer);
       this.timer = window.setTimeout(() => this.draw(), force ? 0 : 400);
     }
@@ -216,12 +341,14 @@ class CodeBlockView implements NodeView {
     pre.textContent = this.node.textContent;
     block.append(out, pre);
     this.diagram.replaceChildren(block);
+    this.errLine.hidden = true;
     renderDiagrams(this.diagram);
   }
-  update(node: Node) {
+  update(node: Node, decorations: readonly Decoration[]) {
     if (node.type !== this.node.type) return false;
     const before = this.node;
     this.node = node;
+    this.editing = decorations.some((d) => (d.spec as { diagramEdit?: boolean }).diagramEdit);
     this.sync(false, before);
     return true;
   }
@@ -341,7 +468,34 @@ function matchAt(state: EditorState): Match | null {
   return null;
 }
 
-interface Choice { key: string; label: string; detail?: string; group?: string; apply: (view: EditorView, m: Match) => void }
+interface Choice { key: string; label: string; detail?: string; group?: string; preview?: string; apply: (view: EditorView, m: Match) => void }
+
+/** A diagram template drawn beside the `/` list. */
+function DiagramPreview({ src, label, hint }: { src: string; label: string; hint?: string }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const block = document.createElement('div');
+    block.className = 'code diagram';
+    block.dataset.diagram = 'mermaid';
+    const out = document.createElement('div');
+    out.className = 'diagram-out';
+    const pre = document.createElement('pre');
+    pre.hidden = true;
+    pre.textContent = src;
+    block.append(out, pre);
+    el.replaceChildren(block);
+    renderDiagrams(el);
+  }, [src]);
+  return (
+    <div className="rich-suggest-prev" aria-hidden>
+      <b>{label}</b>
+      {hint && <span className="det">{hint}. Inserted as an example you change.</span>}
+      <div className="pic" ref={ref} />
+    </div>
+  );
+}
 
 /* ---------- paste ---------- */
 
@@ -395,6 +549,7 @@ const RichEditor = forwardRef<RichHandle, Props>(function RichEditor(p, ref) {
       'Mod-b': toggleMark(S.marks.strong), 'Mod-i': toggleMark(S.marks.em), 'Mod-e': toggleMark(S.marks.code), 'Mod-Shift-x': toggleMark(S.marks.strike),
       'Mod-Shift-8': toggleList('ul'), 'Mod-Shift-7': toggleList('ol'), 'Mod-Shift-9': toggleList('task'), 'Mod-Shift-.': toggleQuote,
       'Mod-k': () => { openLink(); return true; },
+      Escape: leaveDiagram,
       'Mod-s': () => { latest.current.onSave?.(); return true; },
       'Mod-Enter': chainCommands(exitBlock, exitBox, () => { latest.current.onSave?.(); return true; }),
       'Shift-Enter': chainCommands(exitBlock, (s, d) => { if (d) d(s.tr.replaceSelectionWith(S.nodes.hard_break.create()).scrollIntoView()); return true; }),
@@ -429,6 +584,7 @@ const RichEditor = forwardRef<RichHandle, Props>(function RichEditor(p, ref) {
         tableEditing(),
         new Plugin({ appendTransaction: (trs, _o, s) => (trs.some((t) => t.docChanged) ? normalizeTables(s) : null) }),
         chips(() => latest.current.knowledge),
+        diagramsPlugin(),
       ],
     });
     const v = new EditorView(mount.current!, {
@@ -436,7 +592,7 @@ const RichEditor = forwardRef<RichHandle, Props>(function RichEditor(p, ref) {
       nodeViews: {
         list_item: (n, vw, gp) => new ListItemView(n, vw, gp),
         callout: (n, vw, gp) => new CalloutView(n, vw, gp),
-        code_block: (n, vw, gp) => new CodeBlockView(n, vw, gp),
+        code_block: (n, vw, gp, decos) => new CodeBlockView(n, vw, gp, decos),
       },
       handleClick: (vw, pos, e) => {
         // Ctrl/⌘+click opens a link.
@@ -503,9 +659,9 @@ const RichEditor = forwardRef<RichHandle, Props>(function RichEditor(p, ref) {
       setChoices(dueTokens(d.today).filter((t) => t.token.startsWith(q)).map((t) => ({ key: t.token, label: `due:${t.token}`, detail: `${t.label} · ${t.date}`, apply: replace(`due:${t.token} `) })));
       setActive(0);
     } else {
-      const list = slashFor(d.mode).filter((s) => RICH_COMMANDS[s.id] && (!q || s.label.toLowerCase().includes(q) || s.id.startsWith(q)));
+      const list = slashFor(d.mode).filter((s) => RICH_COMMANDS[s.id] && (!q || s.label.toLowerCase().includes(q) || s.id.toLowerCase().startsWith(q) || s.group.toLowerCase().startsWith(q)));
       setChoices(list.map((s) => ({
-        key: s.id, label: s.label, detail: s.detail, group: s.group,
+        key: s.id, label: s.label, detail: s.detail, group: s.group, preview: DIAGRAMS.find((t) => t.id === s.id)?.src,
         apply: (vw, mm) => { vw.dispatch(vw.state.tr.delete(mm.from, mm.to)); RICH_COMMANDS[s.id](vw.state, vw.dispatch, vw); },
       })));
       setActive(0);
@@ -624,12 +780,15 @@ const RichEditor = forwardRef<RichHandle, Props>(function RichEditor(p, ref) {
         </div>
       )}
       {pop && (
-        <div className="rich-suggest" role="listbox" aria-label="Suggestions" style={{ top: pop.top + 4, left: pop.left }}>
+        <div className="rich-suggest" style={{ top: pop.top + 4, left: pop.left }}>
+          <div className="rich-suggest-list" role="listbox" aria-label="Suggestions">
           {choices.map((c, i) => (
             <div key={c.key} role="option" aria-selected={i === active} className={i === active ? 'on' : ''} onMouseDown={(e) => { e.preventDefault(); pick(c); }} onMouseEnter={() => setActive(i)}>
               <span className="lbl">{c.label}</span>{c.detail && <span className="det">{c.detail}</span>}
             </div>
           ))}
+          </div>
+          {choices[active]?.preview && <DiagramPreview src={choices[active].preview!} label={choices[active].label} hint={choices[active].detail} />}
         </div>
       )}
       {around && aroundAt && (
