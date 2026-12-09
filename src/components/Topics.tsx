@@ -113,7 +113,7 @@ export function TopicTag({ topic, lead }: { topic: Topic | string; lead?: boolea
   const t = typeof topic === 'string' ? svc.topics.topics.find((x) => x.id === topic) : topic;
   const name = t?.name ?? String(topic);
   return (
-    <a className={`topic-tag${lead ? ' lead' : ''}${t?.kind === 'cross-cutting' ? ' cross' : ''}`} href={topicHref(t?.id ?? String(topic))} title={lead ? 'Lead topic' : 'Related topic'}>
+    <a className={`topic-tag${lead ? ' lead' : ''}${t?.kind === 'cross-cutting' ? ' cross' : ''}`} href={topicHref(t?.id ?? String(topic))} title={lead ? 'Lead domain' : 'Related domain'}>
       {name}
       {lead && <span className="lead-mark"> · lead</span>}
     </a>
@@ -149,7 +149,7 @@ export function TopicsScreen() {
   if (parts[0] && !topic) {
     return (
       <Empty>
-        There is no topic "{parts[0]}" in topics.yml. <a href="#/topics">All topics →</a>
+        There is no domain "{parts[0]}" in topics.yml. <a href="#/topics">All domains →</a>
       </Empty>
     );
   }
@@ -166,11 +166,11 @@ function TopicsSetup() {
     <div className="topics-setup">
       {t.missing ? (
         <p>
-          Topics, their SMEs and each team's contacts are read from <code>{svc.settings.topicsFile || 'topics.yml'}</code> in the standards repository
+          Domains, their SMEs and each team's contacts are read from <code>{svc.settings.topicsFile || 'topics.yml'}</code> in the standards repository
           {svc.settings.standardsProject ? <> (<code>{svc.settings.standardsProject}</code>)</> : ' (set the standards repository in Settings first)'}. It doesn't exist yet.
         </p>
       ) : (
-        <p>topics.yml has no usable topics yet.</p>
+        <p>topics.yml has no usable domains yet.</p>
       )}
       <p className="muted small">Start from this example; teams are GitLab groups, and their projects are the team's components.</p>
       <pre className="yml">{TOPICS_TEMPLATE}</pre>
@@ -279,17 +279,17 @@ function Portfolio() {
         </span>
         <div className="seg" role="group" aria-label="Show">
           <button type="button" className={filter === 'all' ? 'on' : ''} aria-pressed={filter === 'all'} onClick={() => setFilter('all')} data-filter="all">
-            All topics
+            All domains
           </button>
           <button type="button" className={filter === 'mine' ? 'on' : ''} aria-pressed={filter === 'mine'} onClick={() => setFilter('mine')} data-filter="mine">
-            My topics
+            My domains
           </button>
         </div>
       </div>
       <div className="stats">
         <div className={`stat ${stats.some((s) => s.overdue) ? 'stat-alert' : ''}`}>
           <b>{new Set(items.filter((i) => i.open && i.kind !== 'campaign' && isOverdue(i, today) && svc.topics.topics.some((t) => hasTopic(i, t.id) || matrixOwed(i, t, cats))).map((i) => i.iid)).size}</b>
-          <span>overdue across topics</span>
+          <span>overdue across domains</span>
         </div>
         <div className="stat">
           <b>{stats.filter((s) => s.next && s.next <= addDays(today, 7)).length}</b>
@@ -306,9 +306,9 @@ function Portfolio() {
           <span>teams late on something</span>
         </a>
       </div>
-      {filter === 'mine' && !mine.length && <Empty>You're not the SME or deputy of any topic. Show all topics to see the others.</Empty>}
+      {filter === 'mine' && !mine.length && <Empty>You're not the SME or deputy of any domain. Show all domains to see the others.</Empty>}
       {decentral.length > 0 && (
-        <Section title="Decentral topics" count={decentral.length}>
+        <Section title="Decentral domains" count={decentral.length}>
           <div className="topic-grid">
             {decentral.map((s) => (
               <TopicCard key={s.topic.id} s={s} mine={mine.includes(s.topic)} />
@@ -317,7 +317,7 @@ function Portfolio() {
         </Section>
       )}
       {cross.length > 0 && (
-        <Section title="Cross-cutting topics" count={cross.length}>
+        <Section title="Cross-cutting domains" count={cross.length}>
           <div className="topic-grid">
             {cross.map((s) => (
               <TopicCard key={s.topic.id} s={s} mine={mine.includes(s.topic)} />
@@ -423,7 +423,7 @@ function TopicPage({ topic }: { topic: Topic }) {
   return (
     <div id="topic-page" data-topic={topic.id}>
       <div className="crumbs">
-        <a href="#/topics">Topics</a> › {topic.name}
+        <a href="#/topics">Domains</a> › {topic.name}
       </div>
       <header className="topic-hero">
         <div>
@@ -477,7 +477,7 @@ function TopicPage({ topic }: { topic: Topic }) {
             </Section>
           )}
           <Section title="Backlog" count={backlog.length} actions={<span className="muted small">open items where {topic.name} leads or is related</span>}>
-            <ItemList items={backlog} empty="Nothing open with this topic." />
+            <ItemList items={backlog} empty="Nothing open with this domain." />
           </Section>
           <Section title={topic.kind === 'cross-cutting' ? 'Campaigns' : 'Initiatives'} count={campaigns.filter((c) => c.campaign.open).length} actions={<span className="muted small">one issue per team</span>}>
             {campaigns.length ? (
@@ -491,7 +491,7 @@ function TopicPage({ topic }: { topic: Topic }) {
             )}
           </Section>
           {related.length > 0 && (
-            <Section title="Where this topic is related" count={related.length}>
+            <Section title="Where this domain is related" count={related.length}>
               <div className="campaign-list">
                 {related.map((c) => (
                   <CampaignRow key={c.campaign.iid} c={c} topic={svc.topics.topics.find((t) => t.id === itemTopics(c.campaign.labels).lead) ?? topic} />
@@ -619,7 +619,7 @@ export function MatrixView() {
     <div id="matrix">
       <Problems />
       <div className="topics-head">
-        <span className="muted">What each team still owes each topic: standards to adopt, initiatives and campaigns.</span>
+        <span className="muted">What each team still owes each domain: standards to adopt, initiatives and campaigns.</span>
         <div className="seg" role="group" aria-label="Show">
           <button type="button" className={mode === 'status' ? 'on' : ''} aria-pressed={mode === 'status'} onClick={() => setMode('status')}>
             Status
@@ -677,7 +677,7 @@ export function MatrixView() {
       </div>
       <div className="legend muted small">
         <span className="cell cell-clear">✓</span> nothing open <span className="cell cell-open">2</span> open, on time <span className="cell cell-late">1 late</span> past its deadline{' '}
-        <span className="cell cell-none">—</span> the topic doesn't concern the team
+        <span className="cell cell-none">—</span> the domain doesn't concern the team
       </div>
       {detail && selTeam && selTopic && (
         <div className="tcard cell-detail" id="cell-detail">
@@ -704,7 +704,7 @@ export function MatrixView() {
               ))}
             </div>
           ) : (
-            <div className="empty small">{detail.state === 'none' ? "This topic doesn't concern the team (no contact)." : 'Nothing open.'}</div>
+            <div className="empty small">{detail.state === 'none' ? "This domain doesn't concern the team (no contact)." : 'Nothing open.'}</div>
           )}
           {detail.late > 0 && (
             <div className="row-acts">
@@ -754,7 +754,7 @@ function CampaignPage({ topic, iid }: { topic: Topic; iid: number }) {
   return (
     <div id="campaign-page" data-iid={it.iid}>
       <div className="crumbs">
-        <a href="#/topics">Topics</a> › <a href={topicHref(topic.id)}>{topic.name}</a> › {topic.kind === 'cross-cutting' ? 'Campaigns' : 'Initiatives'}
+        <a href="#/topics">Domains</a> › <a href={topicHref(topic.id)}>{topic.name}</a> › {topic.kind === 'cross-cutting' ? 'Campaigns' : 'Initiatives'}
       </div>
       <header className="topic-hero">
         <div>
@@ -766,7 +766,7 @@ function CampaignPage({ topic, iid }: { topic: Topic; iid: number }) {
               <b>Deadline</b> {it.due ? humanDue(it.due, today) : '—'}
             </span>
             <span>
-              <b>Topics</b> <TopicTags labels={it.labels} />
+              <b>Domains</b> <TopicTags labels={it.labels} />
             </span>
             <span>
               <b>Lead</b> <Who username={it.assignee?.username} size={18} />
@@ -809,7 +809,7 @@ function CampaignPage({ topic, iid }: { topic: Topic; iid: number }) {
         </span>
         {c.late > 0 && <span className="late">{c.late} late</span>}
         {c.notAffected > 0 && <span className="muted">{c.notAffected} not affected</span>}
-        {t.lead !== topic.id && t.lead && <span className="muted">· lead topic: {svc.topics.topics.find((x) => x.id === t.lead)?.name}</span>}
+        {t.lead !== topic.id && t.lead && <span className="muted">· lead domain: {svc.topics.topics.find((x) => x.id === t.lead)?.name}</span>}
       </div>
       {it.check && <CampaignComponents campaign={it} issues={c.issues} />}
       <table className="camp-table">
@@ -991,7 +991,7 @@ function NewCampaign({ topic, query }: { topic: Topic; query: URLSearchParams })
   return (
     <div id="new-campaign-page">
       <div className="crumbs">
-        <a href="#/topics">Topics</a> › <a href={topicHref(topic.id)}>{topic.name}</a> › New {word}
+        <a href="#/topics">Domains</a> › <a href={topicHref(topic.id)}>{topic.name}</a> › New {word}
       </div>
       <div className="camp-form">
         <div className="camp-main">
@@ -1027,7 +1027,7 @@ function NewCampaign({ topic, query }: { topic: Topic; query: URLSearchParams })
             <input id="camp-link" value={link} onChange={(e) => setLink(e.target.value)} placeholder="https://…" />
           </label>
           <div className="fld">
-            Topics
+            Domains
             <span className="topic-pick">
               <TopicTag topic={topic} lead />
               {all
@@ -1151,7 +1151,7 @@ export function TopicsProp({ item }: { item: Item }) {
   const changed = lead !== (cur.lead ?? '') || related.join() !== cur.related.join();
   return (
     <span className="prop2" id="it-topics">
-      <b>Topics</b>
+      <b>Domains</b>
       <TopicTags labels={item.labels} />
       <button
         type="button"
@@ -1163,13 +1163,13 @@ export function TopicsProp({ item }: { item: Item }) {
           setEl(e.currentTarget);
         }}
       >
-        {cur.lead || cur.related.length ? 'Change' : '+ Topic'}
+        {cur.lead || cur.related.length ? 'Change' : '+ Domain'}
       </button>
       {el && (
         <Popover anchor={el} onClose={() => setEl(null)}>
           <div className="topics-box">
             <label className="fld">
-              Lead topic
+              Lead domain
               <select id="it-lead-topic" value={lead} onChange={(e) => (setLead(e.target.value), setRelated((r) => r.filter((x) => x !== e.target.value)))}>
                 <option value="">None</option>
                 {svc.topics.topics.map((t) => (
@@ -1199,7 +1199,7 @@ export function TopicsProp({ item }: { item: Item }) {
               disabled={!changed}
               onClick={async () => {
                 setEl(null);
-                upsert(await run('Topics saved', () => svc.setTopics(item, { lead: lead || undefined, related })));
+                upsert(await run('Domains saved', () => svc.setTopics(item, { lead: lead || undefined, related })));
               }}
             >
               Save

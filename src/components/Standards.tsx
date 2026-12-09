@@ -406,7 +406,7 @@ function CycleForm({ entry, onDone }: { entry: StandardEntry; onDone: () => void
   if (!crews.length) {
     return (
       <div className="muted small">
-        Add your teams to topics.yml (see Topics), or with their usual responsible person in <a href="#/settings" onClick={() => go('settings')}>Settings</a>, first.
+        Add your teams to topics.yml (see Domains), or with their usual responsible person in <a href="#/settings" onClick={() => go('settings')}>Settings</a>, first.
       </div>
     );
   }
