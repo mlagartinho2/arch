@@ -1,6 +1,6 @@
 /* Meeting notes, full screen: the GitLab Everything editor with Arch's lines, people, items and checks. */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { parseMeeting, updateNote, type Draft, type UpdateDraft } from '../lib/parser';
+import { linesWithDetails, parseMeeting, updateNote, type Draft, type UpdateDraft } from '../lib/parser';
 import { UPDATE_LABEL, updateProblem } from '../lib/model';
 import { fromIso, humanDue } from '../lib/dates';
 import { listSeries, resolveAttendees, seriesKey } from '../lib/prep';
@@ -31,6 +31,8 @@ export interface CaptureForm {
   base?: string;
   /** When the draft was last written */
   at?: number;
+  /** Retrying the lines that failed when this meeting was saved: Save adds them to it instead of creating a meeting */
+  retry?: { iid: number; title: string; errors: string[] };
 }
 type Form = CaptureForm;
 
@@ -179,17 +181,34 @@ export function Capture() {
       return;
     }
     setBanner(null);
-    const res = await run('', () => svc.captureMeeting(f, selected, setProgress, selectedUpdates, roundTopic?.id));
+    const retry = f.retry;
+    const res = await run('', async () => {
+      if (!retry) return svc.captureMeeting(f, selected, setProgress, selectedUpdates, roundTopic?.id);
+      const meeting = await svc.fetch({ projectId: svc.project.id, iid: retry.iid });
+      if (!meeting) throw new Error(`Meeting #${retry.iid} can't be found any more`);
+      // The lines are already in the meeting's notes: only the outcomes are added.
+      const r = await svc.addToMeeting(meeting, '', selected, selectedUpdates, today, setProgress);
+      return { meetingIid: retry.iid, ...r };
+    });
     setProgress('');
     if (!res) return;
-    toast(`Meeting saved: ${res.created.length} new, ${res.updated.length} updated`);
-    if (res.errors.length) toast(`Saved, but ${res.errors.length} item(s) failed: ${res.errors.join('; ')}`, 'err');
+    toast(`${retry ? `Added to #${res.meetingIid}` : 'Meeting saved'}: ${res.created.length} new, ${res.updated.length} updated`);
     for (const w of res.warnings) toast(w, 'err');
-    dropCaptureDraft();
     await reload();
+    if (res.failed.length) {
+      // Keep what failed, with the reason, so it can be fixed and saved again into the same meeting (P1-5).
+      const notes = linesWithDetails(f.notes, res.failed.map((x) => x.line));
+      const title = retry?.title ?? `${f.title.trim()} (${f.date})`;
+      setF((x) => ({ ...x, notes, base: '', retry: { iid: res.meetingIid, title, errors: res.errors } }));
+      setSkip(new Set());
+      editor.current?.setText(notes);
+      return;
+    }
+    dropCaptureDraft();
     go('meetings');
     openItem(res.meetingIid);
   };
+  const startOver = () => setF((x) => ({ ...x, retry: undefined }));
   const discard = () =>
     setBanner({
       tone: 'warn',
@@ -271,7 +290,7 @@ export function Capture() {
             Cancel
           </button>
           <button type="button" className="primary sm" id="cap-save" onClick={save} disabled={Boolean(progress)} title={`Save to GitLab (${MOD}+S)`}>
-            Save to GitLab <kbd>{MOD}S</kbd>
+            {f.retry ? `Add to #${f.retry.iid}` : 'Save to GitLab'} <kbd>{MOD}S</kbd>
           </button>
         </div>
       </header>
@@ -367,6 +386,26 @@ export function Capture() {
       />
 
       <Banner b={banner} />
+      {!banner && f.retry && (
+        <Banner
+          b={{
+            tone: 'err',
+            text: (
+              <span id="cap-retry">
+                <b>
+                  #{f.retry.iid} {f.retry.title}
+                </b>{' '}
+                was saved, but {f.retry.errors.length === 1 ? 'this line' : 'these lines'} failed:{' '}
+                {f.retry.errors.join('; ')}. Fix {f.retry.errors.length === 1 ? 'it' : 'them'} and save again to add {f.retry.errors.length === 1 ? 'it' : 'them'} to that meeting.
+              </span>
+            ),
+            actions: [
+              { label: 'Open the meeting', run: () => (go('meetings'), openItem(f.retry!.iid)) },
+              { label: 'Use as a new meeting', run: startOver },
+            ],
+          }}
+        />
+      )}
 
       <div className={`ed-body v-${view}${prefs.side ? ' side' : ''}`}>
         <section className="ed-pane ed-src" aria-label="Meeting notes">

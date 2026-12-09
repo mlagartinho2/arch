@@ -197,6 +197,21 @@ export function parseMeeting(notes: string, opts: ParseOptions): ParsedMeeting {
   return { items, updates };
 }
 
+/**
+ * The notes lines with these (1-based) numbers, each with the indented detail lines under it, in their order:
+ * what is left to retry after some items of a meeting failed to save.
+ */
+export function linesWithDetails(notes: string, lines: number[]): string {
+  const L = notes.split(/\r?\n/);
+  const out: string[] = [];
+  for (const n of [...new Set(lines)].sort((a, b) => a - b)) {
+    if (!L[n - 1]) continue;
+    out.push(L[n - 1]);
+    for (let i = n; i < L.length && /^(\s{2,}|\t)\S/.test(L[i]); i++) out.push(L[i]);
+  }
+  return out.join('\n');
+}
+
 /** New items only (see parseMeeting). */
 export function parseNotes(notes: string, opts: ParseOptions): Draft[] {
   return parseMeeting(notes, opts).items;

@@ -1,7 +1,7 @@
 # Arch: Product & Technical Specification
 
 > Audience: engineers and AI coding agents extending this codebase.
-> Status: v0.7 (2026-12-09: add items to a saved meeting; v0.6.1: fixes from the first real-GitLab run; v0.6, 2026-12-04: component updates: version grid and update campaigns checked against the code; v0.5: decentral and cross-cutting topics, team × topic matrix, campaigns; v0.4.3: Mermaid diagrams are drawn in the page; v0.4.2: Quick add and the nudge message use the editor; v0.4.1: browser tests with Playwright; v0.4: full-screen editors built on GitLab Everything's Markdown editor, read-only quick look; see §15 Changelog). This document describes **what exists today**. §12 lists known gaps and §13 a prioritized enhancement backlog.
+> Status: v0.7.1 (2026-12-09: retry the items that failed when a meeting was saved; v0.7: add items to a saved meeting; v0.6.1: fixes from the first real-GitLab run; v0.6, 2026-12-04: component updates: version grid and update campaigns checked against the code; v0.5: decentral and cross-cutting topics, team × topic matrix, campaigns; v0.4.3: Mermaid diagrams are drawn in the page; v0.4.2: Quick add and the nudge message use the editor; v0.4.1: browser tests with Playwright; v0.4: full-screen editors built on GitLab Everything's Markdown editor, read-only quick look; see §15 Changelog). This document describes **what exists today**. §12 lists known gaps and §13 a prioritized enhancement backlog.
 > Keep this file current: any change to behaviour, data contracts or architecture must update the matching section in the same change.
 
 ---
@@ -556,7 +556,8 @@ Opens on the right (overlay below 1100 px) when a row is clicked. It **only read
 - **Changes:** the notes compared with the agenda they started from (`base`), or with nothing.
 - **Side panel:** **Items** (Will create / Will update with checkboxes, as before: updates with an `err` problem start unticked; skips keyed by `line:title`; clicking a row jumps to its line), **Outline**, **Checks** (§8.9; meeting checks: unknown `@user` as an error, unreadable `due:`, updates that can't apply, update keywords without a number, a due date on a decision), **Keys**.
 - **Status bar:** line/column, words, lines, "N new · M updates", problems, target project.
-- `@usernames` are validated against GitLab (debounced 450 ms). Saving is not blocked by problems; failing items are reported as before.
+- `@usernames` are validated against GitLab (debounced 450 ms). Saving is not blocked by problems.
+- **Retry** (since v0.7.1): when some items or updates fail, the meeting is still saved, but Capture stays open with only the failed lines (`linesWithDetails`: each line with its indented details, from `captureMeeting`'s `failed`) and a red banner (`#cap-retry`) naming the meeting and each error, with **Open the meeting** and **Use as a new meeting**. The draft carries `retry: { iid, title, errors }`, so it survives a reload. While retrying, Save reads **Add to #N** and runs `addToMeeting` with no notes (the lines are already in the meeting's notes), so fixed lines join that meeting's Outcomes; anything still failing stays for another try. When nothing failed, the draft is cleared and Arch goes to Meetings as before.
 - The form is autosaved to `arch.capture-draft.v1` (with `base` and `at`) 400 ms after each change and cleared after a successful save. **Save** runs `captureMeeting`, toasts `Meeting saved: N new, M updated` (and any failures), reloads, goes to Meetings and opens the new meeting in the quick look.
 
 ### 8.5 Settings (`SettingsView.tsx`)
@@ -833,7 +834,7 @@ They run against the built app in demo mode, so they need neither GitLab nor net
 - helpers `typeAtEnd` (type into a CodeMirror editor), `editorText`, `toast` and `pick` (click a completion: CodeMirror ignores Enter for a moment after the list opens, so tests click).
 
 Covered:
-- `meeting.e2e.ts`: capture with attendee chips, the Arch toolbar, `@` completion, card preview, Items tab, status bar and `Ctrl/⌘+S`, then the meeting in Meetings and the issues in "GitLab"; an unknown `@user` (highlight, Checks tab, panel badge, partial save with the failure reported); notes from Prepare (series hint, Changes against the agenda, ticking an agenda item in the preview turns it into DONE and closes the item); the draft surviving a reload, and Cancel discarding it; adding an action to a saved meeting (linked, assigned, in its Outcomes, the line in its Notes) and that text surviving a reload as a draft.
+- `meeting.e2e.ts`: capture with attendee chips, the Arch toolbar, `@` completion, card preview, Items tab, status bar and `Ctrl/⌘+S`, then the meeting in Meetings and the issues in "GitLab"; an unknown `@user` (highlight, Checks tab, panel badge, partial save; the failed line stays with its error, survives a reload, and once fixed is added to the same meeting); notes from Prepare (series hint, Changes against the agenda, ticking an agenda item in the preview turns it into DONE and closes the item); the draft surviving a reload, and Cancel discarding it; adding an action to a saved meeting (linked, assigned, in its Outcomes, the line in its Notes) and that text surviving a reload as a draft.
 - `items.e2e.ts`: quick look task tick (saved, markers kept); ↑/↓, Enter, ←/→ and Esc; `E` opening the description editor without typing the key, `#` completion, save with markers and history; the edit conflict (Compare, Load their version; Save mine anyway); a comment that pushes the follow-up and closes the action; nudge; deep links and an unknown number.
 - `quickadd.e2e.ts`: `/` focuses Quick add; `@` and `#` suggestions; an action added with owner and date; an unknown `@user` flagged; `DONE #7` closes the item. `items.e2e.ts` also checks that the nudge message is the editor (focus, `#` suggestion, text in the posted comment).
 - `diagrams.e2e.ts`: the demo flowchart in #9 is drawn, with **Code**/**Diagram** to switch to the source and back; a flowchart inserted from `/` is drawn in the editor's preview, and a broken one shows Mermaid's message.
@@ -881,7 +882,7 @@ Not covered yet: a real GitLab instance; Firefox and Safari; narrow windows and 
 | L5 | Quick-add items have no meeting link | Use **+ Add items** on the meeting instead (v0.7) |
 | L6 | No polling or live updates | Manual ↻. The Waiting view can be stale if people close issues in GitLab |
 | L7 | `captureMeeting` creates items sequentially | ~3 requests per item; fine for <30 items. Could be parallelised with a concurrency limit |
-| L8 | Partial failure leaves a meeting with fewer outcomes | Errors are reported, but there is no retry UI for failed drafts |
+| L8 | ~~Partial failure leaves a meeting with fewer outcomes~~ | Fixed in v0.7.1: the failed lines stay in Capture to fix and add to the same meeting (§8.4) |
 | L9 | Teams are matched by **name** | Renaming a team in Settings starts a new history: earlier adoption issues keep the old name, so "what changed since the last adopted version" restarts. A stable team id in the `team` marker would fix it |
 | L10 | The PAT lives in localStorage | Acceptable for a personal tool. OAuth (PKCE) would be better for wider use |
 | L11 | ~~`GitLab.projectMembers` is unused~~ | Used since v0.4 by `@` completions. The Owner field and attendee chips still use the `#users` datalist (users seen in loaded items) |
@@ -911,10 +912,10 @@ Each entry: **goal**, then a sketch of the approach. Effort: S = hours, M = a da
 
 *Last updated 2026-12-09, after the first real-GitLab run and v0.6.1.*
 
-- **Built:** everything up to v0.7 (changelog, §15): capture, follow-up, standards with adoption, topics, team matrix, campaigns, component updates, adding to a saved meeting. 105 unit tests, 30 browser tests, GitLab CI.
+- **Built:** everything up to v0.7.1 (changelog, §15): capture, follow-up, standards with adoption, topics, team matrix, campaigns, component updates, adding to a saved meeting. 106 unit tests, 30 browser tests, GitLab CI.
 - **Done: the first run against a real GitLab (L13).** In the test group `arch-pilot-marco` on GitLab.com (Free) every flow worked, with two bugs fixed in v0.6.1: an `@user` who isn't a project member was silently left unassigned, and a new update campaign waited for the next reading before closing teams already done. Smaller findings are L23 to L26.
-- **Done since:** v0.7, add items to a saved meeting (P1-4).
-- **Next, in this order:** (1) P1-5, retry failed drafts; (2) P1-1, weekly digest. Then P1b below.
+- **Done since:** v0.7, add items to a saved meeting (P1-4); v0.7.1, retry failed drafts (P1-5).
+- **Next, in this order:** (1) P1-1, weekly digest. Then P1b below.
 - **Repository:** `arch-v0.4` holds v0.4 to v0.6 and is to be merged into `main`; new work goes on a branch per feature. `CLAUDE.md` has the working rules.
 
 ### P1: makes daily follow-up better
@@ -923,7 +924,7 @@ Each entry: **goal**, then a sketch of the approach. Effort: S = hours, M = a da
 2. ~~**Per-person 1:1 view**~~: done in v0.2 as Prepare with "Prepare 1:1" (§8.7). Possible follow-up: a `#/person/<username>` deep link that opens Prepare for that person.
 3. **Browser reminders (S).** Use the Notification API while the tab is open: alert once a day for items due today and overdue. Keep "last notified" per IID in localStorage.
 4. ~~**Add to existing meeting**~~: done in v0.7 (§8.3b).
-5. **Retry failed drafts (S).** After a partial capture failure, keep the failed drafts in the capture screen with the error, so you can fix `@user` and retry against the same meeting (fixes L8).
+5. ~~**Retry failed drafts**~~: done in v0.7.1 (§8.4).
 6. **Assignee autocomplete from project members (S).** Partly done in v0.4 (`@` completions in every editor). Still to do: the Owner field and the attendee chips in Prepare and Capture (L11, L17).
 6a. **Explicit series (S).** Write `<!-- fu:series=<key> -->` on meetings created from Prepare, and let Prepare rename or merge series (L16).
 6b. **Agenda as a pre-meeting issue (S).** Optionally create the upcoming meeting's issue at prep time, in the open state with the agenda, and let Capture fill that issue instead of creating a new one.
@@ -992,6 +993,7 @@ Each entry: **goal**, then a sketch of the approach. Effort: S = hours, M = a da
 
 | Version | Date | Changes |
 |---|---|---|
+| v0.7.1 | 2026-12-09 | Retry failed drafts (P1-5, fixes L8): when items fail, the meeting is saved and Capture keeps only the failed lines, with the meeting and each error in a banner; Save becomes **Add to #N** and adds the fixed lines to that meeting. `captureMeeting` returns `failed` lines; `linesWithDetails` (parser). Unit tests (106) and browser tests (30). |
 | v0.7 | 2026-12-09 | Add items to a saved meeting (P1-4, fixes L4): **+ Add items** on the meeting's full screen, with the meeting-notes syntax in the compact editor; new items are linked to the meeting, updates apply, both join its Outcomes, and the typed lines go into its Notes under `### Added <date>`. Kept as a draft until added. `Service.addToMeeting`, `addToMeetingDescription`. Unit tests (105) and browser tests (30). |
 | v0.6.1 | 2026-12-09 | Fixes from the first run against GitLab.com: an owner who isn't a project member gets the item assigned to you, is named in its description and is reported (GitLab dropped them silently); reassigning to a non-member says why. A new update campaign closes teams whose components already meet the target at once. The fake GitLab knows users outside the project. Findings logged as L23 to L26. Unit tests (102) and browser tests (28). |
 | v0.6 | 2026-12-04 | Component updates (§8.11): baseline in topics.yml; versions read from pom.xml / build.gradle of every team project; version grid with filters; update campaigns from selected components, checked against the code (team issues close and reopen themselves), exceptions with a date. topics.yml read as text (failsafe). Demo: build files and a Tomcat 9 campaign. Unit tests (95) and browser tests (28). |
