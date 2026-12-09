@@ -64,7 +64,10 @@ interface WikiPage {
 
 interface Db {
   seq: number;
+  /** Members of every project. */
   users: GlUser[];
+  /** GitLab users who are members of no project: found by /users, never assignable (GitLab drops them silently). */
+  outsiders?: GlUser[];
   projects: { id: number; path_with_namespace: string; default_branch: string; web_url: string }[];
   groups: { id: number; full_path: string }[];
   issues: GlIssue[];
@@ -582,7 +585,7 @@ export function createFakeGitLab(initial?: Db, persist = false) {
     const now = new Date().toISOString();
 
     if (path === '/user') return json(me);
-    if (path === '/users') return json(db.users.filter((u) => u.username === q.get('username')));
+    if (path === '/users') return json([...db.users, ...(db.outsiders ?? [])].filter((u) => u.username === q.get('username')));
 
     // ---------- wikis (project or group) ----------
     if ((m = path.match(/^\/(projects|groups)\/([^/]+)\/wikis(?:\/(.+))?$/))) {
@@ -705,7 +708,7 @@ export function createFakeGitLab(initial?: Db, persist = false) {
         if (body.title !== undefined) issue.title = body.title;
         if (body.description !== undefined) issue.description = body.description;
         if (body.due_date !== undefined) issue.due_date = body.due_date;
-        if (body.assignee_ids) issue.assignees = body.assignee_ids.map((id: number) => db.users.find((u) => u.id === id)!);
+        if (body.assignee_ids) issue.assignees = body.assignee_ids.map((id: number) => db.users.find((u) => u.id === id)!).filter(Boolean);
         if (body.labels !== undefined) issue.labels = String(body.labels).split(',').filter(Boolean);
         if (body.remove_labels) {
           const rm = String(body.remove_labels).split(',');

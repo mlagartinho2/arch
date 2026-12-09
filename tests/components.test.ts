@@ -134,4 +134,27 @@ describe('reading components and following update campaigns', () => {
     expect(after('Lending').campaign!.exceptions).toEqual({ 'platform/crew-lending/loan-calculator': '2027-01-31' });
     expect(await svc.syncUpdateCampaigns(items, scan, today)).toEqual({ closed: 1, reopened: 0 });
   });
+
+  it('checks a new update campaign against the last reading at once', async () => {
+    const { svc, fake } = await setup();
+    await svc.scanComponents();
+    const team = (n: string) => svc.topics.teams.find((t) => t.name === n)!;
+    const res = await svc.createCampaign({
+      title: 'Tomcat 10.1 everywhere',
+      due: '2026-12-23',
+      topics: { lead: 'updates', related: [] },
+      leadPerson: 'marco',
+      text: 'Move to Tomcat 10.1.',
+      check: { tech: 'tomcat', minimum: '10.1' },
+      teams: [
+        { team: team('Payments'), contact: 'jonas.weber', components: ['platform/crew-payments/ledger'] },
+        { team: team('Lending'), contact: 'sofia.ricci', components: ['platform/crew-lending/loan-calculator'] },
+      ],
+    });
+    expect(res.errors).toEqual([]);
+    expect(res.closed).toBe(1);
+    const state = (team: string) => fake.db.issues.find((i) => i.iid === res.issues.find((x) => x.campaign?.team === team)!.iid)!.state;
+    expect(state('Lending')).toBe('closed');
+    expect(state('Payments')).toBe('opened');
+  });
 });

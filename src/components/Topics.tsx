@@ -979,7 +979,10 @@ function NewCampaign({ topic, query }: { topic: Topic; query: URLSearchParams })
     );
     setProgress('');
     if (!res) return;
-    toast(`${word[0].toUpperCase()}${word.slice(1)} created with ${res.issues.length} team issue${res.issues.length === 1 ? '' : 's'}`);
+    toast(
+      `${word[0].toUpperCase()}${word.slice(1)} created with ${res.issues.length} team issue${res.issues.length === 1 ? '' : 's'}` +
+        (res.closed ? `; ${res.closed} already meet${res.closed === 1 ? 's' : ''} the target and ${res.closed === 1 ? 'was' : 'were'} closed` : ''),
+    );
     if (res.errors.length) toast(res.errors.join('; '), 'err');
     await reload();
     go(campaignHref(topic.id, res.campaign.iid));

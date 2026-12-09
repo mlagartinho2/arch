@@ -1,7 +1,7 @@
 # Arch: Product & Technical Specification
 
 > Audience: engineers and AI coding agents extending this codebase.
-> Status: v0.6 (2026-12-04: component updates: version grid and update campaigns checked against the code; v0.5: decentral and cross-cutting topics, team × topic matrix, campaigns; v0.4.3: Mermaid diagrams are drawn in the page; v0.4.2: Quick add and the nudge message use the editor; v0.4.1: browser tests with Playwright; v0.4: full-screen editors built on GitLab Everything's Markdown editor, read-only quick look; see §15 Changelog). This document describes **what exists today**. §12 lists known gaps and §13 a prioritized enhancement backlog.
+> Status: v0.6.1 (2026-12-09: fixes from the first real-GitLab run; v0.6, 2026-12-04: component updates: version grid and update campaigns checked against the code; v0.5: decentral and cross-cutting topics, team × topic matrix, campaigns; v0.4.3: Mermaid diagrams are drawn in the page; v0.4.2: Quick add and the nudge message use the editor; v0.4.1: browser tests with Playwright; v0.4: full-screen editors built on GitLab Everything's Markdown editor, read-only quick look; see §15 Changelog). This document describes **what exists today**. §12 lists known gaps and §13 a prioritized enhancement backlog.
 > Keep this file current: any change to behaviour, data contracts or architecture must update the matching section in the same change.
 
 ---
@@ -459,7 +459,7 @@ Besides creating items, notes (and Quick add) can update existing ones by issue 
 | `init()` | `GET /user` and `GET /projects/:followups`; computes `missingLabels` |
 | `ensureLabels()` | Creates the missing labels from `LABEL_DEFS` |
 | `loadItems()` | §5 |
-| `createItem(draft, meetingIid?)` | §3.3 per kind. Resolves `@username` via `GET /users?username=` (cached); an unknown user throws `GitLab user @x not found` |
+| `createItem(draft, meetingIid?, topics?, warn?)` | §3.3 per kind. Resolves `@username` via `GET /users?username=` (cached); an unknown user throws `GitLab user @x not found`. GitLab silently drops an assignee who isn't a project member, so membership is checked (`GET /projects/:id/members/all?query=`): a non-member owner gets the item assigned to you, `**Owner:** @x (not a member…)` at the top of the description, and a warning (`warn`, shown as a toast after Capture and Quick add). `assign` and an `UPDATE … @x` refuse a non-member with that reason. `captureMeeting` returns `warnings` next to `errors` |
 | `captureMeeting(input, drafts, onProgress?, updates = [])` | Creates the meeting issue, then each new item and then each update **sequentially**; collects per-item errors **without aborting**; appends Outcomes (including `### Updated`) and closes the meeting. Returns `{ meetingIid, created, updated: {iid, title, summary}[], errors }` |
 | `applyUpdate(update, meetingIid?)` | `GET` the issue, validate (§6.4), one `PUT` for state/due/assignee (a `drop` on an adoption issue also sets `outcome=dropped`), then the comment, then link it to the meeting. Returns `{ item, summary }` |
 | `postAgenda(meetingIid, markdown)` | Adds the agenda as a comment on a meeting issue (used for "Post on last session") |
@@ -714,7 +714,7 @@ A topic with a **`baseline`** in topics.yml (in the demo: *Component updates*, c
 - **Status** of a version (`versionStatus`): *current* (≥ `latest`), *behind, allowed* (≥ `minimum`), *exception* (an `allowed` line until its date), *below baseline*, *unknown*; *n/a* where it doesn't apply: no Java build, Spring Boot not used, Tomcat in a JAR (embedded, follows Spring Boot). A component's status is its worst.
 - **Topic page**: the baseline (with *Propose a change*: topics.yml in GitLab), counts (current of the Java components, behind, below the baseline in N teams), its open update campaigns, and the **grid**: component (link to its build file), team, one column per technology, status; filters by team, technology and status (with a technology, the status is that technology's); select components → **Start campaign for these N** with a target (default: the technology filtered by, else the first one a selected component is below).
 - **Update campaign** (`#/topics/<id>/new-campaign?check=<tech>:<min>&components=<paths>`): as §8.10, but only the teams of the chosen components, each team issue lists only its components and says how it is checked; the campaign issue carries `check`, team issues `components`.
-- **Following the code** (`Service.syncUpdateCampaigns`, after every reading): a team issue whose components all meet the target (or have an exception that hasn't expired) is closed with a comment; a closed one where a component doesn't is reopened with a comment ("Reopened by Arch: x is on Tomcat 9.0.90 (needs Tomcat 10.1 or later)"). Issues marked not affected are left alone; a component that wasn't read decides nothing. The campaign page lists each component with its version and *Verified* / *Below target* / *Exception until* / *Not read*, and **Approve exception…** (date and reason, `Service.approveException`, a comment on the team issue).
+- **Following the code** (`Service.syncUpdateCampaigns`, after every reading, and once right after an update campaign is created, from the last reading if there is one; the toast says how many teams were closed at once): a team issue whose components all meet the target (or have an exception that hasn't expired) is closed with a comment; a closed one where a component doesn't is reopened with a comment ("Reopened by Arch: x is on Tomcat 9.0.90 (needs Tomcat 10.1 or later)"). Issues marked not affected are left alone; a component that wasn't read decides nothing. The campaign page lists each component with its version and *Verified* / *Below target* / *Exception until* / *Not read*, and **Approve exception…** (date and reason, `Service.approveException`, a comment on the team issue).
 
 ## 9. Settings & browser storage
 
@@ -885,7 +885,11 @@ Not covered yet: a real GitLab instance; Firefox and Safari; narrow windows and 
 | L10 | The PAT lives in localStorage | Acceptable for a personal tool. OAuth (PKCE) would be better for wider use |
 | L11 | ~~`GitLab.projectMembers` is unused~~ | Used since v0.4 by `@` completions. The Owner field and attendee chips still use the `#users` datalist (users seen in loaded items) |
 | L12 | The "overdue" stat tile has no click target | Could filter Focus to overdue only |
-| L13 | Only partly exercised against a real GitLab: connecting to GitLab.com works (2026-12); the rest is being checked in the test group (§13, "Where things stand"). The tests run against the fake | First real run may surface CORS or permission issues (e.g. `links` API, label creation needs Maintainer) |
+| L13 | Checked once against GitLab.com Free (2026-12-09, test group `arch-pilot-marco`): labels, capture, standards wiki, a new standard's merge request, teams, version grid, update campaign close/reopen, Remind and Nudge (the last two through the service, since the test group had no late team and one member). The tests run against the fake | Not yet tried for real: a change to an existing standard; Remind and Nudge from the UI (L23) |
+| L23 | The test setup can't show Remind or Nudge in the UI | `seed:test-gitlab` makes one member and nothing overdue. Add a second member and a past-due team issue |
+| L24 | Nudge moves the due date to today + 3, not the current due date + 3 | An action due in two days only moves by one. Decide whether to count from the later of the two |
+| L25 | Placeholder text from the standard template only warns | "Teams MUST …" was merged unchanged in the test group. Could block the merge request |
+| L26 | New labels for topics and severities get GitLab's default colour | The same blue as `fu::meeting`; Arch could pick a colour per kind |
 | L14 | `tsconfig` includes tests; `vite.config.ts` casts `test` with `as any` | Could switch to `vitest/config` `defineConfig` |
 | L15 | Decision supersession isn't modelled | "We changed our mind" is just a new decision |
 | L16 | Series are matched by title only | Renaming a recurring meeting starts a new series. A `fu:series=<key>` marker would make this explicit |
@@ -904,12 +908,11 @@ Each entry: **goal**, then a sketch of the approach. Effort: S = hours, M = a da
 
 ### Where things stand (keep this current at the end of every session)
 
-*Last updated 2026-12-08, after v0.6 and the GitLab.com test setup.*
+*Last updated 2026-12-09, after the first real-GitLab run and v0.6.1.*
 
-- **Built:** everything up to v0.6 (changelog, §15): capture, follow-up, standards with adoption, topics, team matrix, campaigns, component updates. 100 unit tests, 28 browser tests, GitLab CI.
-- **In progress: the first run against a real GitLab (L13).** A test group, `arch-pilot-marco` on GitLab.com (Free), was built with `npm run seed:test-gitlab`. Connecting works: GitLab.com accepts Arch's API calls from `http://localhost:5173` (no CORS problem).
-- **Not yet checked on the real GitLab:** creating labels; capturing a meeting end to end; the standards wiki (project wiki on Free); a merge request for a standard; the teams from topics.yml in Settings; the version grid reading the six test components; an update campaign closing and reopening team issues; Remind and Nudge notifications. Record what fails as new L-items or fix it.
-- **Next, in this order:** (1) finish that real-GitLab check; (2) P1-4, add items to an existing meeting; (3) P1-5, retry failed drafts; (4) P1-1, weekly digest. Then P1b below.
+- **Built:** everything up to v0.6.1 (changelog, §15): capture, follow-up, standards with adoption, topics, team matrix, campaigns, component updates. 102 unit tests, 28 browser tests, GitLab CI.
+- **Done: the first run against a real GitLab (L13).** In the test group `arch-pilot-marco` on GitLab.com (Free) every flow worked, with two bugs fixed in v0.6.1: an `@user` who isn't a project member was silently left unassigned, and a new update campaign waited for the next reading before closing teams already done. Smaller findings are L23 to L26.
+- **Next, in this order:** (1) P1-4, add items to an existing meeting; (2) P1-5, retry failed drafts; (3) P1-1, weekly digest. Then P1b below.
 - **Repository:** `arch-v0.4` holds v0.4 to v0.6 and is to be merged into `main`; new work goes on a branch per feature. `CLAUDE.md` has the working rules.
 
 ### P1: makes daily follow-up better
@@ -987,6 +990,7 @@ Each entry: **goal**, then a sketch of the approach. Effort: S = hours, M = a da
 
 | Version | Date | Changes |
 |---|---|---|
+| v0.6.1 | 2026-12-09 | Fixes from the first run against GitLab.com: an owner who isn't a project member gets the item assigned to you, is named in its description and is reported (GitLab dropped them silently); reassigning to a non-member says why. A new update campaign closes teams whose components already meet the target at once. The fake GitLab knows users outside the project. Findings logged as L23 to L26. Unit tests (102) and browser tests (28). |
 | v0.6 | 2026-12-04 | Component updates (§8.11): baseline in topics.yml; versions read from pom.xml / build.gradle of every team project; version grid with filters; update campaigns from selected components, checked against the code (team issues close and reopen themselves), exceptions with a date. topics.yml read as text (failsafe). Demo: build files and a Tomcat 9 campaign. Unit tests (95) and browser tests (28). |
 | v0.5 | 2026-12-03 | Topics (§8.10): topics.yml with SMEs, teams (one GitLab group each) and contacts; lead and related topics on items; portfolio, topic pages, My topics; team × topic matrix; campaigns and initiatives with one issue per team, components from the team's group, Fixed / Not affected, reminders. Items from a topic's round get the topic. Teams from topics.yml replace the ones in Settings. Demo data v4. Unit tests (88) and browser tests (26). |
 | v0.4.3 | 2026-12-03 | Mermaid diagrams are drawn in the page (descriptions, previews, quick look, standards, comments), in light and dark; Mermaid loads on first use. The demo item #9 has a flowchart. Browser tests (21). |
