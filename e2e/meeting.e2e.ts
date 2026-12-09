@@ -43,7 +43,7 @@ test.describe('meeting notes, full screen', () => {
     expect(decision).toMatchObject({ state: 'closed', labels: ['fu::decision'] });
   });
 
-  test('flags an unknown person, still saves the rest and reports the failure', async ({ page }) => {
+  test('flags an unknown person, saves the rest, and keeps the failed line to retry into the same meeting', async ({ page, demo }) => {
     await page.keyboard.press('n');
     await page.locator('#cap-title').fill('Vendor call');
     await typeAtEnd(page, 'cap-editor', 'ACTION @nobody.here: check something\nTODO: send the minutes');
@@ -56,7 +56,28 @@ test.describe('meeting notes, full screen', () => {
 
     await page.locator('#cap-save').click();
     await expect(toast(page).filter({ hasText: 'Meeting saved' })).toHaveText('Meeting saved: 1 new, 0 updated');
-    await expect(toast(page).filter({ hasText: 'failed' })).toContainText('GitLab user @nobody.here not found');
+
+    // The failed line stays, with the reason, and saving again adds it to the same meeting.
+    await expect(page.locator('#cap-retry')).toContainText('GitLab user @nobody.here not found');
+    const meeting = await demo.db<{ iid: number; description: string }>(`(db) => db.issues.find((i) => i.title.startsWith('Vendor call'))`);
+    await expect(page.locator('#cap-retry')).toContainText(`#${meeting.iid} Vendor call`);
+    expect(await editorText(page, 'cap-editor')).toBe('ACTION @nobody.here: check something');
+    await expect(page.locator('#cap-save')).toContainText(`Add to #${meeting.iid}`);
+
+    await page.waitForTimeout(600); // the draft is written 400 ms after a change
+    await page.reload(); // the retry survives a reload
+    await expect(page.locator('#cap-retry')).toBeVisible();
+    await page.locator('#cap-editor .cm-content').click();
+    await page.keyboard.press('ControlOrMeta+a');
+    await page.keyboard.type('ACTION @anna.keller: check something');
+    await page.keyboard.press('Escape');
+    await page.locator('#cap-save').click();
+    await expect(toast(page).filter({ hasText: 'Added to' })).toHaveText(`Added to #${meeting.iid}: 1 new, 0 updated`);
+    await expect(page).toHaveURL(/#\/meetings$/);
+    const after = await demo.issue(meeting.iid);
+    expect(after.description).toMatch(/### Actions\n- #\d+ Send the minutes\n- #\d+ Check something\n/);
+    expect((await demo.issueByTitle('Check something'))?.assignees.map((a) => a.username)).toEqual(['anna.keller']);
+    expect(await demo.db<number>(`(db) => db.issues.filter((i) => i.title.startsWith('Vendor call')).length`)).toBe(1);
   });
 
   test('notes started from Prepare: changes against the agenda, ticking an item marks it done', async ({ page, demo }) => {

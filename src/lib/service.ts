@@ -345,12 +345,15 @@ export class Service {
     const updated: { iid: number; title: string; summary: string }[] = [];
     const errors: string[] = [];
     const warnings: string[] = [];
+    /** The notes lines (1-based) of the drafts and updates that failed, to retry them (Capture, P1-5). */
+    const failed: { line: number; error: string }[] = [];
     for (const [i, d] of drafts.entries()) {
       onProgress?.(`Creating ${d.type} ${i + 1}/${drafts.length}…`);
       try {
         created.push(await this.createItem(d, meetingIid, topics, (w) => warnings.push(w)));
       } catch (e) {
         errors.push(`${d.title}: ${(e as Error).message}`);
+        failed.push({ line: d.line, error: (e as Error).message });
       }
     }
     for (const [i, u] of updates.entries()) {
@@ -360,9 +363,10 @@ export class Service {
         updated.push({ iid: u.iid, title: r.item.title, summary: r.summary });
       } catch (e) {
         errors.push(`#${u.iid}: ${(e as Error).message}`);
+        failed.push({ line: u.line, error: (e as Error).message });
       }
     }
-    return { created, updated, errors, warnings };
+    return { created, updated, errors, warnings, failed };
   }
 
   /**

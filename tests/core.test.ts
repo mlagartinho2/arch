@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { resolveDate } from '../src/lib/dates';
-import { parseLine, parseMeeting, parseNotes } from '../src/lib/parser';
+import { linesWithDetails, parseLine, parseMeeting, parseNotes } from '../src/lib/parser';
 import { LABEL_DEFS, addToMeetingDescription, getMarker, meetingUpdates, setMarker } from '../src/lib/model';
 import { GitLab } from '../src/lib/gitlab';
 import { Service } from '../src/lib/service';
@@ -144,6 +144,13 @@ describe('service against fake GitLab', () => {
     const r = await svc.captureMeeting({ title: 'M', date: today, attendees: '', notes: '' }, drafts);
     expect(r.created).toHaveLength(1);
     expect(r.errors[0]).toMatch(/@nobody not found/);
+    expect(r.failed).toEqual([{ line: 1, error: 'GitLab user @nobody not found' }]);
+  });
+
+  it('keeps the failed lines with their details, in order, to retry', () => {
+    const notes = 'Intro\nACTION @nobody: x\n  detail one\n  - detail two\nTODO: y\nDONE #999\n  not a detail of an update';
+    expect(linesWithDetails(notes, [6, 2])).toBe('ACTION @nobody: x\n  detail one\n  - detail two\nDONE #999\n  not a detail of an update');
+    expect(linesWithDetails(notes, [])).toBe('');
   });
 
   it("keeps an owner who isn't a project member: assigned to you, named in the description, with a warning", async () => {
