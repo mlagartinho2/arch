@@ -182,7 +182,7 @@ Filter the grid, select components and **Start campaign**: each team gets an iss
 
 ## Views
 
-The navigation has **+ Notes** (`n`) and **Prepare** (`p`) at the top, then three groups you can fold (Arch remembers which): **Follow-up** (Focus, My actions, Waiting on others), **Meetings** (Meetings, Decision log, Weekly digest) and **Domains** (Portfolio with your domains, Team matrix, Standards). Your domains show how many items are overdue, Team matrix how many teams are late. Hover an entry to see its jump keys: `g f` Focus, `g m` My actions, `g w` Waiting, `g e` Meetings, `g d` Decision log, `g r` Weekly digest, `g o` Portfolio, `g x` Team matrix, `g s` Standards. Settings is the ⚙ next to your name.
+The navigation has **+ Notes** (`n`) and **Prepare** (`p`) at the top, then three groups you can fold (Arch remembers which): **Follow-up** (Focus, My actions, Waiting on others), **Meetings** (Meetings, Decision log, Weekly digest) and **Domains** (Portfolio with your domains, Team matrix, Standards). Your domains show how many items are overdue, Team matrix how many teams are late. Hover an entry to see its jump keys: `g f` Focus, `g m` My actions, `g w` Waiting, `g e` Meetings, `g d` Decision log, `g r` Weekly digest, `g o` Portfolio, `g x` Team matrix, `g s` Standards. Click your name at the bottom for **Settings** and the **Theme**: System (follows your computer), Light or Dark; Arch remembers the choice in this browser.
 
 - **Focus**: what's overdue, due today and due in the next 7 days, plus counters.
 - **My actions**: everything assigned to you, sorted by follow-up date.

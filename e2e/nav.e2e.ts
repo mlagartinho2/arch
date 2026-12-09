@@ -29,7 +29,28 @@ test.describe('navigation', () => {
     await expect(page.locator('[data-nav="mine"]')).toHaveClass(/active/);
     await page.locator('#nav-prepare').click();
     await expect(page).toHaveURL(/#\/prepare$/);
+    await page.locator('#nav-me').click();
     await page.locator('#nav-settings').click();
     await expect(page).toHaveURL(/#\/settings$/);
+  });
+
+  test('the @name menu switches light and dark, and the choice survives a reload', async ({ page }) => {
+    const html = page.locator('html');
+    await expect(html).not.toHaveAttribute('data-theme');
+    await page.locator('#nav-me').click();
+    await expect(page.locator('#user-menu')).toBeVisible();
+    await expect(page.locator('.um-seg [data-theme="system"]')).toHaveAttribute('aria-checked', 'true');
+    await page.locator('.um-seg [data-theme="dark"]').click();
+    await expect(html).toHaveAttribute('data-theme', 'dark');
+    expect(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--bg').trim())).toBe('#15171a');
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#user-menu')).toHaveCount(0);
+    await page.reload();
+    await expect(html).toHaveAttribute('data-theme', 'dark');
+    await page.locator('#nav-me').click();
+    await page.locator('.um-seg [data-theme="light"]').click();
+    await expect(html).toHaveAttribute('data-theme', 'light');
+    await page.locator('h2').first().click();
+    await expect(page.locator('#user-menu')).toHaveCount(0);
   });
 });

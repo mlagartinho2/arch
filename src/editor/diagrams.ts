@@ -7,6 +7,7 @@
  * plain SVG text, and the SVG goes through DOMPurify before it reaches the page.
  */
 import DOMPurify from 'dompurify';
+import { isDark } from '../lib/theme';
 
 type Mermaid = (typeof import('mermaid'))['default'];
 
@@ -20,7 +21,7 @@ const cache = new Map<string, string>();
 /** The last diagram drawn for each block of a view, kept up while the next one is drawn or while the source is broken. */
 const lastGood = new WeakMap<HTMLElement, string[]>();
 
-const theme = () => (window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'default');
+const theme = () => (isDark() ? 'dark' : 'default');
 
 function load(): Promise<Mermaid> {
   return (loading ??= import('mermaid').then((m) => m.default));
