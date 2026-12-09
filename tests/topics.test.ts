@@ -14,6 +14,8 @@ import {
   parseTopicsYaml,
   roundsOf,
   teamIssueState,
+  teamsLate,
+  topicOverdue,
   topicOfMeeting,
   withTopics,
 } from '../src/lib/topics';
@@ -113,6 +115,11 @@ describe('topics against the demo data', () => {
     expect(nextRound(topic('java'), rounds, today)).toBe('2026-12-02');
     expect(topicOfMeeting(cfg, 'java round')?.id).toBe('java');
     expect(topicOfMeeting(cfg, 'Payments crew sync')).toBeUndefined();
+    // Nav badges: overdue per topic (labels or adoption of its standards) and teams with a late matrix cell.
+    expect(topicOverdue(items, topic('rest'), cats, today)).toBeGreaterThan(topicOverdue(items, topic('rest'), new Map(), today));
+    expect(topicOverdue(items, topic('ai'), cats, today)).toBe(0);
+    expect(teamsLate(items, cfg, cats, today)).toBe(cfg.teams.filter((t) => cfg.topics.some((tp) => matrixCell(items, t, tp, cats, today).state === 'late')).length);
+    expect(teamsLate(items, cfg, cats, today)).toBeGreaterThan(0);
     // Teams come from topics.yml; the responsible person for a category is the contact for its topic.
     expect(svc.crews('api').map((c) => [c.name, c.lead])).toContainEqual(['Cards', 'anna.keller']);
   });

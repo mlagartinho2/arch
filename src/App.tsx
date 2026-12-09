@@ -3,7 +3,7 @@ import { GitLab } from './lib/gitlab';
 import { createFakeGitLab } from './lib/demo';
 import { Service } from './lib/service';
 import { isConfigured, loadSettings, saveSettings, type Settings } from './lib/settings';
-import { UPDATE_LABEL, isMine, isOverdue, isTrackable, isWaiting, updateProblem, type Item } from './lib/model';
+import { UPDATE_LABEL, updateProblem, type Item } from './lib/model';
 import type { GlUser } from './lib/gitlab';
 import { parseLine, parseUpdate, updateNote } from './lib/parser';
 import { humanDue, todayIso } from './lib/dates';
@@ -17,21 +17,10 @@ import { ItemScreen } from './components/ItemScreen';
 import { SettingsView } from './components/SettingsView';
 import { DecisionsView, FocusView, DigestView, MeetingsView, MineView, WaitingView } from './components/Views';
 import { Standards } from './components/Standards';
-import { MatrixView, TopicsScreen, topicHref, useHash } from './components/Topics';
-import { myTopics } from './lib/topics';
+import { MatrixView, TopicsScreen, useHash } from './components/Topics';
+import { JUMP_KEYS, Nav } from './components/Nav';
 import { KindTag } from './components/ui';
 import { ArchMark } from './components/ArchMark';
-
-const VIEWS: { id: View; label: string; icon: string }[] = [
-  { id: 'focus', label: 'Focus', icon: '◎' },
-  { id: 'prepare', label: 'Prepare meeting', icon: '✎' },
-  { id: 'mine', label: 'My actions', icon: '☐' },
-  { id: 'waiting', label: 'Waiting on others', icon: '⧗' },
-  { id: 'standards', label: 'Standards', icon: '▤' },
-  { id: 'decisions', label: 'Decision log', icon: '◆' },
-  { id: 'meetings', label: 'Meetings', icon: '☰' },
-  { id: 'digest', label: 'Weekly digest', icon: '✉' },
-];
 
 const TITLES: Record<View, string> = {
   focus: 'Focus',
@@ -95,8 +84,10 @@ export default function App() {
   const [toasts, setToasts] = useState<{ id: number; msg: string; kind: 'ok' | 'err' }[]>([]);
   const [busy, setBusy] = useState(0);
   const [loadedAt, setLoadedAt] = useState<Date | null>(null);
-  const hash = useHash();
+  useHash(); // re-render on every hash change (sub-routes of a view)
   const today = todayIso();
+  /** Time of a pending "g" (first key of a jump), 0 when none */
+  const gPending = useRef(0);
 
   const toast = useCallback((msg: string, kind: 'ok' | 'err' = 'ok') => {
     const id = Math.random();
@@ -265,6 +256,24 @@ export default function App() {
       if (full || view === 'capture' || document.querySelector('.fs')) return; // full-screen editors handle their own keys
       if (e.key === 'Escape') setSelected(null);
       if (typing(e.target) || e.metaKey || e.ctrlKey || e.altKey) return;
+      // "g <key>" jumps to a view (keys in Nav.tsx); it comes before the quick-look keys, so "g e" isn't "edit".
+      if (gPending.current && Date.now() - gPending.current < 1500) {
+        gPending.current = 0;
+        const v = JUMP_KEYS[e.key];
+        if (v) {
+          e.preventDefault();
+          if (v === 'standards') {
+            setStdPreset((p) => ({ id: p.id + 1 }));
+            setSelected(null);
+          }
+          go(v);
+        }
+        return;
+      }
+      if (e.key === 'g') {
+        gPending.current = Date.now();
+        return;
+      }
       if (selected !== null) {
         const k = nav.indexOf(selected);
         const open = (focus?: FullFocus) => {
@@ -324,62 +333,12 @@ export default function App() {
 
   if (!ctx) return <div className="loading">Connecting to GitLab…</div>;
 
-  const open = items.filter(isTrackable);
-  const counts: Partial<Record<View, number>> = {
-    focus: open.filter((i) => isOverdue(i, today) || i.due === today).length,
-    mine: open.filter((i) => isMine(i, me)).length,
-    waiting: open.filter((i) => isWaiting(i, me)).length,
-    standards: items.filter((i) => i.kind === 'adoption' && i.open).length,
-  };
   const sel = selected !== null ? items.find((i) => i.iid === selected) : undefined;
 
   return (
     <AppCtx.Provider value={ctx}>
       <div className={`app ${sel && !full ? 'with-drawer' : ''}`}>
-        <nav className="nav">
-          <div className="brand">
-            <ArchMark size={26} />
-            Arch
-            {settings.demo && <span className="demo-tag">demo</span>}
-          </div>
-          <button className="primary capture-btn" onClick={() => go('capture')}>
-            + Meeting notes <kbd>n</kbd>
-          </button>
-          {VIEWS.map((v) => (
-            <button key={v.id} className={`nav-item ${view === v.id ? 'active' : ''}`} onClick={() => (v.id === 'prepare' ? ctx.prepare() : v.id === 'standards' ? ctx.standards() : go(v.id))}>
-              <span className="nav-icon">{v.icon}</span>
-              {v.label}
-              {counts[v.id] ? <span className={`nav-count ${v.id === 'focus' ? 'alert' : ''}`}>{counts[v.id]}</span> : null}
-            </button>
-          ))}
-          {svc.topics.topics.length > 0 || svc.topics.missing ? (
-            <div className="nav-group" id="nav-topics">
-              <div className="nav-group-h">Domains</div>
-              <button className={`nav-item ${view === 'topics' && hash.replace(/^#\/topics\/?/, '') === '' ? 'active' : ''}`} onClick={() => go('topics')} data-nav="topics">
-                <span className="nav-icon">▦</span>Portfolio
-              </button>
-              {svc.topics.teams.length > 0 && (
-                <button className={`nav-item ${view === 'matrix' ? 'active' : ''}`} onClick={() => go('matrix')} data-nav="matrix">
-                  <span className="nav-icon">▥</span>Team matrix
-                </button>
-              )}
-              {myTopics(svc.topics, me).map((t) => (
-                <a key={t.id} className={`nav-item sub ${hash.startsWith(topicHref(t.id)) ? 'active' : ''}`} href={topicHref(t.id)} data-nav={`topic-${t.id}`}>
-                  <span className="nav-icon">·</span>
-                  {t.name}
-                </a>
-              ))}
-            </div>
-          ) : null}
-          <div className="nav-foot">
-            <button className="nav-item" onClick={() => go('settings')}>
-              <span className="nav-icon">⚙</span>Settings
-            </button>
-            <div className="muted small">
-              @{me} · {svc.project.path_with_namespace}
-            </div>
-          </div>
-        </nav>
+        <Nav view={view} onSettings={() => go('settings')} />
 
         <main className="main">
           <header className="topbar">

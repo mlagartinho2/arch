@@ -12,6 +12,9 @@ import {
   itemTopics,
   linkOf,
   matrixCell,
+  owesTopic,
+  teamsLate,
+  topicOverdue,
   meetingDate,
   myTopics,
   nextRound,
@@ -67,7 +70,7 @@ const go = (hash: string) => {
 };
 
 /** Standard id → category, from the standards catalog (loaded on demand). */
-function useStdCategories() {
+export function useStdCategories() {
   const { svc, catalog, loadCatalog } = useApp();
   useEffect(() => {
     if (svc.std.configured) loadCatalog();
@@ -236,7 +239,7 @@ function useTopicStats(): TopicStats[] {
       const possible = entries.length * teams.length;
       return {
         topic,
-        overdue: items.filter((i) => i.open && i.kind !== 'campaign' && isOverdue(i, today) && (hasTopic(i, topic.id) || matrixOwed(i, topic, cats))).length,
+        overdue: topicOverdue(items, topic, cats, today),
         next: nextRound(topic, rounds, today),
         last: rounds[0],
         campaigns,
@@ -246,9 +249,6 @@ function useTopicStats(): TopicStats[] {
     });
   }, [svc.topics, items, today, catalog.catalog, cats]);
 }
-
-/** Adoption issues count for a topic through the standard's category. */
-const matrixOwed = (i: Item, topic: Topic, cats: Map<string, string>) => Boolean(i.adoption && topic.categories.includes(cats.get(i.adoption.std) ?? ''));
 
 function Portfolio() {
   const { svc, me, items, today } = useApp();
@@ -267,7 +267,7 @@ function Portfolio() {
   const shown = stats.filter((s) => filter === 'all' || mine.includes(s.topic));
   const decentral = shown.filter((s) => s.topic.kind === 'decentral');
   const cross = shown.filter((s) => s.topic.kind === 'cross-cutting');
-  const teamsLate = svc.topics.teams.filter((t) => svc.topics.topics.some((tp) => matrixCell(items, t, tp, cats, today).state === 'late')).length;
+  const nLate = teamsLate(items, svc.topics, cats, today);
   const nTopics = svc.topics.topics.length;
   const nCross = svc.topics.topics.filter((t) => t.kind === 'cross-cutting').length;
   return (
@@ -288,7 +288,7 @@ function Portfolio() {
       </div>
       <div className="stats">
         <div className={`stat ${stats.some((s) => s.overdue) ? 'stat-alert' : ''}`}>
-          <b>{new Set(items.filter((i) => i.open && i.kind !== 'campaign' && isOverdue(i, today) && svc.topics.topics.some((t) => hasTopic(i, t.id) || matrixOwed(i, t, cats))).map((i) => i.iid)).size}</b>
+          <b>{new Set(items.filter((i) => i.open && i.kind !== 'campaign' && isOverdue(i, today) && svc.topics.topics.some((t) => hasTopic(i, t.id) || owesTopic(i, t, cats))).map((i) => i.iid)).size}</b>
           <span>overdue across domains</span>
         </div>
         <div className="stat">
@@ -301,7 +301,7 @@ function Portfolio() {
         </div>
         <a className="stat" href="#/matrix">
           <b>
-            {teamsLate} <small>of {svc.topics.teams.length}</small>
+            {nLate} <small>of {svc.topics.teams.length}</small>
           </b>
           <span>teams late on something</span>
         </a>
