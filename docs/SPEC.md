@@ -1,7 +1,7 @@
 # Arch: Product & Technical Specification
 
 > Audience: engineers and AI coding agents extending this codebase.
-> Status: v0.6.1 (2026-12-09: fixes from the first real-GitLab run; v0.6, 2026-12-04: component updates: version grid and update campaigns checked against the code; v0.5: decentral and cross-cutting topics, team × topic matrix, campaigns; v0.4.3: Mermaid diagrams are drawn in the page; v0.4.2: Quick add and the nudge message use the editor; v0.4.1: browser tests with Playwright; v0.4: full-screen editors built on GitLab Everything's Markdown editor, read-only quick look; see §15 Changelog). This document describes **what exists today**. §12 lists known gaps and §13 a prioritized enhancement backlog.
+> Status: v0.7 (2026-12-09: add items to a saved meeting; v0.6.1: fixes from the first real-GitLab run; v0.6, 2026-12-04: component updates: version grid and update campaigns checked against the code; v0.5: decentral and cross-cutting topics, team × topic matrix, campaigns; v0.4.3: Mermaid diagrams are drawn in the page; v0.4.2: Quick add and the nudge message use the editor; v0.4.1: browser tests with Playwright; v0.4: full-screen editors built on GitLab Everything's Markdown editor, read-only quick look; see §15 Changelog). This document describes **what exists today**. §12 lists known gaps and §13 a prioritized enhancement backlog.
 > Keep this file current: any change to behaviour, data contracts or architecture must update the matching section in the same change.
 
 ---
@@ -460,6 +460,7 @@ Besides creating items, notes (and Quick add) can update existing ones by issue 
 | `ensureLabels()` | Creates the missing labels from `LABEL_DEFS` |
 | `loadItems()` | §5 |
 | `createItem(draft, meetingIid?, topics?, warn?)` | §3.3 per kind. Resolves `@username` via `GET /users?username=` (cached); an unknown user throws `GitLab user @x not found`. GitLab silently drops an assignee who isn't a project member, so membership is checked (`GET /projects/:id/members/all?query=`): a non-member owner gets the item assigned to you, `**Owner:** @x (not a member…)` at the top of the description, and a warning (`warn`, shown as a toast after Capture and Quick add). `assign` and an `UPDATE … @x` refuse a non-member with that reason. `captureMeeting` returns `warnings` next to `errors` |
+| `addToMeeting(meeting, notes, drafts, updates, today, onProgress?)` | For a meeting already saved: creates the items and applies the updates linked to it (as `captureMeeting`, with its lead topic), then re-reads the description and writes it back through `addToMeetingDescription` (`model.ts`, pure): the typed lines as `### Added <date>` at the end of the Notes, and each outcome line appended to its `### Decisions` / `### Actions` / `### Updated` list (created when missing). The meeting stays closed. Returns `{ meeting, created, updated, errors, warnings }` |
 | `captureMeeting(input, drafts, onProgress?, updates = [])` | Creates the meeting issue, then each new item and then each update **sequentially**; collects per-item errors **without aborting**; appends Outcomes (including `### Updated`) and closes the meeting. Returns `{ meetingIid, created, updated: {iid, title, summary}[], errors }` |
 | `applyUpdate(update, meetingIid?)` | `GET` the issue, validate (§6.4), one `PUT` for state/due/assignee (a `drop` on an adoption issue also sets `outcome=dropped`), then the comment, then link it to the meeting. Returns `{ item, summary }` |
 | `postAgenda(meetingIid, markdown)` | Adds the agenda as a comment on a meeting issue (used for "Post on last session") |
@@ -538,7 +539,7 @@ Opens on the right (overlay below 1100 px) when a row is clicked. It **only read
 
 - **Top bar:** ← back (to the view underneath; `Esc`), kind tag, `project#iid`, open/closed pill, ←/→ previous/next in the list it was opened from (also the arrow keys), Open in GitLab, **Nudge…** (open actions assigned to someone else: a popover with the message in the compact editor, as in the comment box, `Ctrl/⌘+Enter` sends; posts the comment and pushes the follow-up 3 days), **Mark done / Mark adopted / Close** or Reopen.
 - **Title** (renames on blur or Enter) and a property line: Owner (`#users` datalist; Enter reassigns; an unknown username is refused with a toast), Follow-up chip, From <meeting>, Created by … · N days ago.
-- **Meeting:** Outcomes (`ItemList`) with "Prepare next session →", and "Also updated: …" from `### Updated`. **Standard to write:** a banner with "Draft this standard →".
+- **Meeting:** Outcomes (`ItemList`) with "Prepare next session →", and "Also updated: …" from `### Updated`. **+ Add items** opens *Add to this meeting* (`#add-meeting`): the compact editor in meeting mode (keywords, `@`/`#`/`due:` completions), a list of what will be created and updated (updates with an `err` problem are left out and shown dimmed), "N new · M updates", Close (the text stays as a draft, `addmeeting:<projectId>:<iid>` in `editor/drafts.ts`; the card reopens on its own while a draft exists) and **Add to meeting** (`Ctrl/⌘+Enter`), which runs `Service.addToMeeting`, toasts `Added to #N: x new, y updated` (and failures and warnings, as in Capture) and reloads. **Standard to write:** a banner with "Draft this standard →".
 - **Description card:** read mode renders the description (task ticks save at once, as in the quick look; `#123` opens that item). **Edit** (or double-click, or `E` from the quick look) switches to the editor: Write / Preview / Changes, status ("Unsaved changes · draft kept HH:MM"), Cancel (inline confirmation when there are changes), Save (`Ctrl/⌘+S`, also outside the text). Markers are hidden while editing and re-attached on save (`lib/markers.ts`).
   - **Conflict-safe save:** before writing, the description is re-read. If it differs from the text the edit started from, a red banner offers **Compare versions** (Changes shows their version → yours), **Save mine anyway**, or **Load their version** (yours is kept as a draft under `<key>:mine`).
   - The draft is kept per item (`desc:<projectId>:<iid>`); reopening the item with a draft resumes editing, with a warning if GitLab changed meanwhile.
@@ -832,7 +833,7 @@ They run against the built app in demo mode, so they need neither GitLab nor net
 - helpers `typeAtEnd` (type into a CodeMirror editor), `editorText`, `toast` and `pick` (click a completion: CodeMirror ignores Enter for a moment after the list opens, so tests click).
 
 Covered:
-- `meeting.e2e.ts`: capture with attendee chips, the Arch toolbar, `@` completion, card preview, Items tab, status bar and `Ctrl/⌘+S`, then the meeting in Meetings and the issues in "GitLab"; an unknown `@user` (highlight, Checks tab, panel badge, partial save with the failure reported); notes from Prepare (series hint, Changes against the agenda, ticking an agenda item in the preview turns it into DONE and closes the item); the draft surviving a reload, and Cancel discarding it.
+- `meeting.e2e.ts`: capture with attendee chips, the Arch toolbar, `@` completion, card preview, Items tab, status bar and `Ctrl/⌘+S`, then the meeting in Meetings and the issues in "GitLab"; an unknown `@user` (highlight, Checks tab, panel badge, partial save with the failure reported); notes from Prepare (series hint, Changes against the agenda, ticking an agenda item in the preview turns it into DONE and closes the item); the draft surviving a reload, and Cancel discarding it; adding an action to a saved meeting (linked, assigned, in its Outcomes, the line in its Notes) and that text surviving a reload as a draft.
 - `items.e2e.ts`: quick look task tick (saved, markers kept); ↑/↓, Enter, ←/→ and Esc; `E` opening the description editor without typing the key, `#` completion, save with markers and history; the edit conflict (Compare, Load their version; Save mine anyway); a comment that pushes the follow-up and closes the action; nudge; deep links and an unknown number.
 - `quickadd.e2e.ts`: `/` focuses Quick add; `@` and `#` suggestions; an action added with owner and date; an unknown `@user` flagged; `DONE #7` closes the item. `items.e2e.ts` also checks that the nudge message is the editor (focus, `#` suggestion, text in the posted comment).
 - `diagrams.e2e.ts`: the demo flowchart in #9 is drawn, with **Code**/**Diagram** to switch to the source and back; a flowchart inserted from `/` is drawn in the editor's preview, and a broken one shows Mermaid's message.
@@ -876,8 +877,8 @@ Not covered yet: a real GitLab instance; Firefox and Safari; narrow windows and 
 | L1 | Closed actions and adoption issues older than 90 days are not loaded | By design for speed. Cycles of old versions may look incomplete. A history/search view would need a separate paged query |
 | L2 | Single assignee only | §11.5 |
 | L3 | ~~Descriptions are plain text~~ | Fixed in v0.4: rendered Markdown (§8.9). The renderer is a subset: math is shown as code. Mermaid is drawn since v0.4.3 |
-| L4 | Editing a saved meeting's notes doesn't create items | The notes can be edited full screen since v0.4, but new `ACTION:` lines there are just text; new items must be added via Quick add, which isn't linked to the meeting |
-| L5 | Quick-add items have no meeting link | Could offer "attach to meeting" |
+| L4 | ~~Editing a saved meeting's notes doesn't create items~~ | Fixed in v0.7: **+ Add items** on the meeting's full screen. Editing the notes directly still treats new `ACTION:` lines as text |
+| L5 | Quick-add items have no meeting link | Use **+ Add items** on the meeting instead (v0.7) |
 | L6 | No polling or live updates | Manual ↻. The Waiting view can be stale if people close issues in GitLab |
 | L7 | `captureMeeting` creates items sequentially | ~3 requests per item; fine for <30 items. Could be parallelised with a concurrency limit |
 | L8 | Partial failure leaves a meeting with fewer outcomes | Errors are reported, but there is no retry UI for failed drafts |
@@ -910,9 +911,10 @@ Each entry: **goal**, then a sketch of the approach. Effort: S = hours, M = a da
 
 *Last updated 2026-12-09, after the first real-GitLab run and v0.6.1.*
 
-- **Built:** everything up to v0.6.1 (changelog, §15): capture, follow-up, standards with adoption, topics, team matrix, campaigns, component updates. 102 unit tests, 28 browser tests, GitLab CI.
+- **Built:** everything up to v0.7 (changelog, §15): capture, follow-up, standards with adoption, topics, team matrix, campaigns, component updates, adding to a saved meeting. 105 unit tests, 30 browser tests, GitLab CI.
 - **Done: the first run against a real GitLab (L13).** In the test group `arch-pilot-marco` on GitLab.com (Free) every flow worked, with two bugs fixed in v0.6.1: an `@user` who isn't a project member was silently left unassigned, and a new update campaign waited for the next reading before closing teams already done. Smaller findings are L23 to L26.
-- **Next, in this order:** (1) P1-4, add items to an existing meeting; (2) P1-5, retry failed drafts; (3) P1-1, weekly digest. Then P1b below.
+- **Done since:** v0.7, add items to a saved meeting (P1-4).
+- **Next, in this order:** (1) P1-5, retry failed drafts; (2) P1-1, weekly digest. Then P1b below.
 - **Repository:** `arch-v0.4` holds v0.4 to v0.6 and is to be merged into `main`; new work goes on a branch per feature. `CLAUDE.md` has the working rules.
 
 ### P1: makes daily follow-up better
@@ -920,7 +922,7 @@ Each entry: **goal**, then a sketch of the approach. Effort: S = hours, M = a da
 1. **Weekly digest (M).** A "Prepare digest" view that builds markdown for overdue items, waiting-on-others per person, standards adoption status and decisions made this week. Copy it, or post it as a note on a configurable "weekly digest" issue. A later version could make this a scheduled GitLab CI job using the same `lib/` code in Node.
 2. ~~**Per-person 1:1 view**~~: done in v0.2 as Prepare with "Prepare 1:1" (§8.7). Possible follow-up: a `#/person/<username>` deep link that opens Prepare for that person.
 3. **Browser reminders (S).** Use the Notification API while the tab is open: alert once a day for items due today and overdue. Keep "last notified" per IID in localStorage.
-4. **Add to existing meeting (S).** On the meeting's full screen, an editor in meeting mode with the capture syntax (new items *and* updates, via `parseMeeting`) that creates or updates items linked to that meeting and appends them to its Outcomes section (fixes L4/L5).
+4. ~~**Add to existing meeting**~~: done in v0.7 (§8.3b).
 5. **Retry failed drafts (S).** After a partial capture failure, keep the failed drafts in the capture screen with the error, so you can fix `@user` and retry against the same meeting (fixes L8).
 6. **Assignee autocomplete from project members (S).** Partly done in v0.4 (`@` completions in every editor). Still to do: the Owner field and the attendee chips in Prepare and Capture (L11, L17).
 6a. **Explicit series (S).** Write `<!-- fu:series=<key> -->` on meetings created from Prepare, and let Prepare rename or merge series (L16).
@@ -990,6 +992,7 @@ Each entry: **goal**, then a sketch of the approach. Effort: S = hours, M = a da
 
 | Version | Date | Changes |
 |---|---|---|
+| v0.7 | 2026-12-09 | Add items to a saved meeting (P1-4, fixes L4): **+ Add items** on the meeting's full screen, with the meeting-notes syntax in the compact editor; new items are linked to the meeting, updates apply, both join its Outcomes, and the typed lines go into its Notes under `### Added <date>`. Kept as a draft until added. `Service.addToMeeting`, `addToMeetingDescription`. Unit tests (105) and browser tests (30). |
 | v0.6.1 | 2026-12-09 | Fixes from the first run against GitLab.com: an owner who isn't a project member gets the item assigned to you, is named in its description and is reported (GitLab dropped them silently); reassigning to a non-member says why. A new update campaign closes teams whose components already meet the target at once. The fake GitLab knows users outside the project. Findings logged as L23 to L26. Unit tests (102) and browser tests (28). |
 | v0.6 | 2026-12-04 | Component updates (§8.11): baseline in topics.yml; versions read from pom.xml / build.gradle of every team project; version grid with filters; update campaigns from selected components, checked against the code (team issues close and reopen themselves), exceptions with a date. topics.yml read as text (failsafe). Demo: build files and a Tomcat 9 campaign. Unit tests (95) and browser tests (28). |
 | v0.5 | 2026-12-03 | Topics (§8.10): topics.yml with SMEs, teams (one GitLab group each) and contacts; lead and related topics on items; portfolio, topic pages, My topics; team × topic matrix; campaigns and initiatives with one issue per team, components from the team's group, Fixed / Not affected, reminders. Items from a topic's round get the topic. Teams from topics.yml replace the ones in Settings. Demo data v4. Unit tests (88) and browser tests (26). |

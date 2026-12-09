@@ -583,6 +583,8 @@ button.danger { background: var(--err); color: #fff; font-weight: 600; }
 .composer-f label { flex-direction: row; align-items: center; gap: 6px; font-weight: 400; color: var(--ink-2); font-size: 13px; }
 .composer-f label input { width: auto; }
 .composer-f .acts { margin-left: auto; display: flex; gap: 8px; align-items: center; }
+.add-meeting-list { list-style: none; margin: 0; padding: 8px 12px; border-top: 1px solid var(--line-2); display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.add-meeting-list li.off { opacity: .55; }
 .it-rail { border-left: 1px solid var(--line); background: var(--panel); overflow: auto; padding: 16px; display: flex; flex-direction: column; gap: 18px; }
 .rail-sec { display: flex; flex-direction: column; gap: 8px; }
 .rail-sec .big { font-size: 15px; font-weight: 700; }

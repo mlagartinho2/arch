@@ -1,7 +1,8 @@
 /* An item, full screen: title and properties, the description in the full editor, activity with a comment composer, and a rail. */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { GlNote } from '../lib/gitlab';
-import { getMarker, isTrackable, meetingUpdates, type Item } from '../lib/model';
+import { getMarker, isTrackable, meetingUpdates, UPDATE_LABEL, updateProblem, type Item } from '../lib/model';
+import { parseMeeting } from '../lib/parser';
 import { joinMarkers, splitMarkers } from '../lib/markers';
 import { addDays, daysBetween, fromIso } from '../lib/dates';
 import { seriesName } from '../lib/prep';
@@ -15,6 +16,7 @@ import { CampaignLink, TopicsProp } from './Topics';
 import { useApp, type FullFocus } from './ctx';
 import { ItemList } from './ItemRow';
 import { Avatar, Due, KindTag } from './ui';
+import { humanDue } from '../lib/dates';
 
 const ago = (iso: string, today: string) => {
   const n = daysBetween(iso.slice(0, 10), today);
@@ -107,6 +109,8 @@ function ItemPage({ item, focus, prev, next, backLabel, onClose, today }: { item
   const history = (notes ?? []).filter((n) => n.system);
 
   const doneLabel = item.kind === 'adoption' ? 'Mark adopted' : 'Mark done';
+  const addKey = `addmeeting:${item.projectId}:${item.iid}`;
+  const [adding, setAdding] = useState(() => item.kind === 'meeting' && Boolean(drafts.get(addKey)?.content.trim()));
   return (
     <div className="fs" id="item-screen" data-iid={item.iid}>
       <header className="fs-bar">
@@ -218,6 +222,11 @@ function ItemPage({ item, focus, prev, next, backLabel, onClose, today }: { item
               <div className="ed-card-h">
                 <h4>Outcomes</h4>
                 <span className="acts">
+                  {!adding && (
+                    <button type="button" className="ghost sm" id="add-to-meeting" onClick={() => setAdding(true)}>
+                      + Add items
+                    </button>
+                  )}
                   <button type="button" className="primary sm" onClick={() => prepare({ title: seriesName(item.title) })}>
                     Prepare next session →
                   </button>
@@ -233,6 +242,7 @@ function ItemPage({ item, focus, prev, next, backLabel, onClose, today }: { item
               </div>
             </div>
           )}
+          {item.kind === 'meeting' && adding && <AddToMeeting meeting={item} draftKey={addKey} onDone={() => setAdding(false)} />}
           {item.newStandard && item.open && (
             <div className="ed-banner info" style={{ borderRadius: 10, border: '1px solid var(--line)' }}>
               <span>This is a standard still to be written. Draft it in Arch: it opens a merge request in the standards repository.</span>
@@ -519,6 +529,103 @@ function DescriptionCard({ item, startEditing }: { item: Item; startEditing: boo
           <DiffView base={base} current={text} title="Your changes" empty="You haven't changed anything yet." />
         )
       )}
+    </div>
+  );
+}
+
+/* ---------- add to a saved meeting (Arch-specific: the capture syntax in the compact editor) ---------- */
+
+function AddToMeeting({ meeting, draftKey, onDone }: { meeting: Item; draftKey: string; onDone: () => void }) {
+  const { svc, run, upsert, reload, today, me, toast } = useApp();
+  const [text, setText] = useState(() => drafts.get(draftKey)?.content ?? '');
+  const [progress, setProgress] = useState('');
+  const editor = useRef<EditorHandle>(null);
+  const opts = useMemo(() => ({ today, me, defaultFollowUpDays: svc.settings.defaultFollowUpDays }), [today, me, svc.settings.defaultFollowUpDays]);
+  const parsed = useMemo(() => parseMeeting(text, opts), [text, opts]);
+  const unknown = useUnknownUsers([
+    ...(parsed.items.map((d) => d.assignee).filter(Boolean) as string[]),
+    ...(parsed.updates.map((u) => u.assignee).filter((a) => a && a !== me) as string[]),
+    ...mentionsIn(text),
+  ]);
+  const { completions, knowledge, byIid } = useEditorData('meeting', { unknown, keywords: true });
+  const updates = parsed.updates.map((u) => ({ u, problem: updateProblem(u, byIid.get(u.iid)) }));
+  const ok = updates.filter((x) => x.problem?.level !== 'err').map((x) => x.u);
+  const nothing = !parsed.items.length && !ok.length;
+
+  useEffect(() => {
+    const t = setTimeout(() => (text.trim() ? drafts.put(draftKey, { content: text, base: '', at: Date.now() }) : drafts.drop(draftKey)), 400);
+    return () => clearTimeout(t);
+  }, [text, draftKey]);
+
+  const add = async () => {
+    if (progress || nothing) return;
+    const r = await run('', () => svc.addToMeeting(meeting, text, parsed.items, ok, today, setProgress));
+    setProgress('');
+    if (!r) return;
+    upsert(r.meeting);
+    toast(`Added to #${meeting.iid}: ${r.created.length} new, ${r.updated.length} updated`);
+    if (r.errors.length) toast(`${r.errors.length} item(s) failed: ${r.errors.join('; ')}`, 'err');
+    for (const w of r.warnings) toast(w, 'err');
+    drafts.drop(draftKey);
+    setText('');
+    editor.current?.setText('');
+    await reload();
+    onDone();
+  };
+  const latest = useRef({ add });
+  latest.current = { add };
+
+  return (
+    <div className="ed-card composer" id="add-meeting">
+      <div className="ed-card-h">
+        <h4>Add to this meeting</h4>
+        <span className="muted small">New lines go into its notes; new items and updates into its outcomes.</span>
+      </div>
+      <FormatTools editor={editor} compact />
+      <MarkdownEditor
+        ref={editor}
+        id="add-meeting-editor"
+        initial={text}
+        onChange={setText}
+        completions={completions}
+        knowledge={knowledge}
+        placeholder={`ACTION @someone: what to do due:fri · DECISION: … · DONE #7 · PUSH #9 due:mon. ${MOD}+Enter to add.`}
+        label="Items to add to the meeting, in the meeting-notes syntax"
+        lineNumbers={false}
+        compact
+        autoFocus
+        hooks={{ submit: () => latest.current.add(), save: () => latest.current.add() }}
+      />
+      {(parsed.items.length > 0 || updates.length > 0) && (
+        <ul className="add-meeting-list" id="add-meeting-items">
+          {parsed.items.map((d) => (
+            <li key={`${d.line}:${d.title}`}>
+              <KindTag kind={d.type === 'decision' ? 'decision' : 'action'} /> {d.type === 'standard' ? `Write standard: ${d.title}` : d.title}
+              {d.type !== 'decision' && <span className="muted small"> · @{d.assignee ?? me}</span>}
+              {d.assignee && unknown.has(d.assignee) && <span className="err small"> · unknown person</span>}
+              {d.due && d.type !== 'decision' && <span className="muted small"> · {humanDue(d.due, today)}</span>}
+            </li>
+          ))}
+          {updates.map(({ u, problem }) => (
+            <li key={`u:${u.line}:${u.iid}`} className={problem?.level === 'err' ? 'off' : ''}>
+              <b>{UPDATE_LABEL[u.op]}</b> #{u.iid} {byIid.get(u.iid)?.title ?? ''}
+              {problem && <span className={problem.level === 'err' ? 'err small' : 'muted small'}> · {problem.msg}</span>}
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="composer-f">
+        <span className="muted small">{progress || `${parsed.items.length} new · ${ok.length} update${ok.length === 1 ? '' : 's'}`}</span>
+        <span className="acts">
+          <button type="button" className="ghost sm" onClick={onDone} title="Hide; the text is kept as a draft">
+            Close
+          </button>
+          <kbd>{MOD} Enter</kbd>
+          <button type="button" className="primary sm" id="add-meeting-save" disabled={Boolean(progress) || nothing} onClick={add}>
+            Add to meeting
+          </button>
+        </span>
+      </div>
     </div>
   );
 }

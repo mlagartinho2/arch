@@ -105,3 +105,39 @@ test.describe('meeting notes, full screen', () => {
     await expect(page.locator('#cap-title')).toHaveValue('');
   });
 });
+
+test.describe('add to a saved meeting', () => {
+  test('a new action joins the meeting: linked, in its outcomes, the text in its notes', async ({ page, demo }) => {
+    const m = await demo.db<{ iid: number }>(`(db) => db.issues.find((i) => i.title.startsWith('Payments crew sync'))`);
+    await page.goto(`/#/item/${m.iid}`);
+    await page.locator('#add-to-meeting').click();
+    await expect(page.locator('#add-meeting')).toBeVisible();
+    await typeAtEnd(page, 'add-meeting-editor', 'ACTION @priya.nair: check the gateway timeouts due:fri');
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#add-meeting-items')).toContainText('Check the gateway timeouts');
+    await expect(page.locator('#add-meeting .composer-f')).toContainText('1 new · 0 updates');
+
+    await page.locator('#add-meeting-save').click();
+    await expect(toast(page).first()).toHaveText(`Added to #${m.iid}: 1 new, 0 updated`);
+    await expect(page.locator('#add-meeting')).toHaveCount(0);
+    await expect(page.locator('#item-screen')).toContainText('Check the gateway timeouts');
+
+    const action = await demo.issueByTitle('Check the gateway timeouts');
+    expect(action?.assignees.map((a) => a.username)).toEqual(['priya.nair']);
+    expect(action?.description).toContain(`From meeting #${m.iid}`);
+    const meeting = await demo.issue(m.iid);
+    expect(meeting.description).toContain('### Added 2026-11-26\n\nACTION @priya.nair: check the gateway timeouts due:fri');
+    expect(meeting.description).toMatch(/### Actions\n(- #\d+ .*\n)*- #\d+ Check the gateway timeouts\n/);
+  });
+
+  test('the text is kept as a draft when you leave and come back', async ({ page, demo }) => {
+    const m = await demo.db<{ iid: number }>(`(db) => db.issues.find((i) => i.title.startsWith('Payments crew sync'))`);
+    await page.goto(`/#/item/${m.iid}`);
+    await page.locator('#add-to-meeting').click();
+    await typeAtEnd(page, 'add-meeting-editor', 'DECISION: keep the old gateway until March');
+    await page.waitForTimeout(600);
+    await page.reload();
+    await expect(page.locator('#add-meeting')).toBeVisible();
+    expect(await editorText(page, 'add-meeting-editor')).toContain('DECISION: keep the old gateway until March');
+  });
+});

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { resolveDate } from '../src/lib/dates';
-import { parseLine, parseNotes } from '../src/lib/parser';
-import { LABEL_DEFS, getMarker, setMarker } from '../src/lib/model';
+import { parseLine, parseMeeting, parseNotes } from '../src/lib/parser';
+import { LABEL_DEFS, addToMeetingDescription, getMarker, meetingUpdates, setMarker } from '../src/lib/model';
 import { GitLab } from '../src/lib/gitlab';
 import { Service } from '../src/lib/service';
 import { createFakeGitLab, seedDb } from '../src/lib/demo';
@@ -159,6 +159,28 @@ describe('service against fake GitLab', () => {
     await expect(svc.assign(r.created[0], 'dominic')).rejects.toThrow(/not a member of architecture\/follow-ups/);
   });
 
+  it('adds items to a saved meeting: created, linked, listed in its outcomes, notes kept', async () => {
+    const { svc, fake } = await setup();
+    const first = await svc.captureMeeting({ title: 'Platform sync', date: today, attendees: '', notes: 'Talked.' }, parseNotes('- DECISION: Use cosign', opts));
+    const meeting = (await svc.loadItems()).find((i) => i.iid === first.meetingIid) ?? (await svc.fetch({ projectId: 11, iid: first.meetingIid }))!;
+    // Someone edits the meeting in GitLab meanwhile: that edit must survive.
+    const issue = fake.db.issues.find((i) => i.iid === first.meetingIid)!;
+    issue.description = issue.description!.replace('Talked.', 'Talked a lot.');
+    const notes = '- ACTION @anna.keller: size the cluster due:fri\n- DECISION: Keep RabbitMQ for now';
+    const parsed = parseMeeting(notes, opts);
+    const r = await svc.addToMeeting(meeting, notes, parsed.items, parsed.updates, today);
+    expect(r.errors).toEqual([]);
+    expect(r.created.map((c) => [c.kind, c.meetingIid])).toEqual([['action', first.meetingIid], ['decision', first.meetingIid]]);
+    const desc = fake.db.issues.find((i) => i.iid === first.meetingIid)!.description!;
+    expect(desc).toContain('Talked a lot.');
+    expect(desc).toContain(`### Added ${today}\n\n- ACTION @anna.keller: size the cluster due:fri`);
+    expect(desc.indexOf('### Added')).toBeLessThan(desc.indexOf('## Outcomes'));
+    expect(desc).toMatch(new RegExp(`### Decisions\\n- #\\d+ Use cosign\\n- #${r.created[1].iid} Keep RabbitMQ for now\\n`));
+    expect(desc).toContain(`### Actions\n- #${r.created[0].iid} Size the cluster`);
+    const items = await svc.loadItems();
+    expect(items.filter((i) => i.meetingIid === first.meetingIid)).toHaveLength(3);
+  });
+
   it('nudges the assignee and pushes the follow-up date', async () => {
     const { svc, fake } = await setup();
     const it0 = (await svc.loadItems()).find((i) => i.assignee?.username === 'jonas.weber')!;
@@ -198,5 +220,19 @@ describe('settings in the browser', () => {
     expect(loadSettings().demo).toBe(true);
     expect(loadRealSettings()).toMatchObject({ baseUrl: 'https://gitlab.com', followupsProject: 'arch-pilot-marco/follow-ups', demo: false });
     delete (globalThis as { localStorage?: Storage }).localStorage;
+  });
+});
+
+describe('adding to a saved meeting (pure)', () => {
+  const base = `**Date:** 2026-11-26\n\n## Notes\n\nTalked.\n\n## Outcomes\n### Actions\n- #3 First\n\n### Updated\n- #7 Old — done\n\n<!-- fu:series=x -->\n`;
+  it('adds notes before the outcomes and lines to the existing lists, keeping markers', () => {
+    const out = addToMeetingDescription(base, { date: '2026-11-27', notes: 'ACTION: Second', decisions: ['- #9 Chosen'], actions: ['- #8 Second'], updated: ['- #4 Other — pushed'] });
+    expect(out).toBe(
+      `**Date:** 2026-11-26\n\n## Notes\n\nTalked.\n\n### Added 2026-11-27\n\nACTION: Second\n\n## Outcomes\n### Actions\n- #3 First\n- #8 Second\n\n### Updated\n- #7 Old — done\n- #4 Other — pushed\n\n### Decisions\n- #9 Chosen\n<!-- fu:series=x -->\n`,
+    );
+    expect(meetingUpdates(out).map((u) => u.iid)).toEqual([7, 4]);
+  });
+  it('creates the outcomes when the meeting has none', () => {
+    expect(addToMeetingDescription('## Notes\n\nx\n', { date: 'd', notes: '', decisions: [], actions: ['- #1 A'], updated: [] })).toBe('## Notes\n\nx\n\n## Outcomes\n### Actions\n- #1 A\n');
   });
 });
