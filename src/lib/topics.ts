@@ -247,6 +247,20 @@ export function matrixCell(items: Item[], team: Team, topic: Topic, stdCategory:
   return { items: list, late, state };
 }
 
+/** Adoption issues count for a topic through the standard's category. */
+export const owesTopic = (i: Item, topic: Topic, stdCategory: Map<string, string>) =>
+  Boolean(i.adoption && topic.categories.includes(stdCategory.get(i.adoption.std) ?? ''));
+
+/** Open, overdue items of a topic (with its label, or adoption issues of its standards), campaigns themselves left out. */
+export function topicOverdue(items: Item[], topic: Topic, stdCategory: Map<string, string>, today: string): number {
+  return items.filter((i) => i.open && i.kind !== 'campaign' && isOverdue(i, today) && (hasTopic(i, topic.id) || owesTopic(i, topic, stdCategory))).length;
+}
+
+/** Teams with at least one late cell in the team × topic matrix. */
+export function teamsLate(items: Item[], cfg: TopicsConfig, stdCategory: Map<string, string>, today: string): number {
+  return cfg.teams.filter((t) => cfg.topics.some((tp) => matrixCell(items, t, tp, stdCategory, today).state === 'late')).length;
+}
+
 /** Meetings of a topic's round series, newest first. */
 export function roundsOf(items: Item[], topic: Topic): Item[] {
   if (!topic.round) return [];

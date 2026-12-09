@@ -1,7 +1,7 @@
 # Arch: Product & Technical Specification
 
 > Audience: engineers and AI coding agents extending this codebase.
-> Status: v0.8.1 (2026-12-09: topics are called domains in the UI; v0.8: weekly digest; v0.7.1: retry the items that failed when a meeting was saved; v0.7: add items to a saved meeting; v0.6.1: fixes from the first real-GitLab run; v0.6, 2026-12-04: component updates: version grid and update campaigns checked against the code; v0.5: decentral and cross-cutting topics, team × topic matrix, campaigns; v0.4.3: Mermaid diagrams are drawn in the page; v0.4.2: Quick add and the nudge message use the editor; v0.4.1: browser tests with Playwright; v0.4: full-screen editors built on GitLab Everything's Markdown editor, read-only quick look; see §15 Changelog). This document describes **what exists today**. §12 lists known gaps and §13 a prioritized enhancement backlog.
+> Status: v0.9 (2026-12-09: navigation in foldable groups; v0.8.1: topics are called domains in the UI; v0.8: weekly digest; v0.7.1: retry the items that failed when a meeting was saved; v0.7: add items to a saved meeting; v0.6.1: fixes from the first real-GitLab run; v0.6, 2026-12-04: component updates: version grid and update campaigns checked against the code; v0.5: decentral and cross-cutting topics, team × topic matrix, campaigns; v0.4.3: Mermaid diagrams are drawn in the page; v0.4.2: Quick add and the nudge message use the editor; v0.4.1: browser tests with Playwright; v0.4: full-screen editors built on GitLab Everything's Markdown editor, read-only quick look; see §15 Changelog). This document describes **what exists today**. §12 lists known gaps and §13 a prioritized enhancement backlog.
 > Keep this file current: any change to behaviour, data contracts or architecture must update the matching section in the same change.
 
 ---
@@ -94,7 +94,8 @@ TypeScript is `strict` with `noUnusedLocals` and `noUnusedParameters`. There is 
 | `src/lib/prep.ts` | Meeting preparation: series detection, attendee resolution, `buildPrep`, agenda and notes rendering |
 | `src/lib/service.ts` | `Service`: all use cases that touch GitLab |
 | `src/lib/demo.ts` | Fake GitLab (`createFakeGitLab`, `seedDb`, `resetDemo`) |
-| `src/App.tsx` | Shell: settings/connection lifecycle, nav, routing, toasts, `QuickAdd`, context provider |
+| `src/App.tsx` | Shell: settings/connection lifecycle, routing, keyboard (incl. `g` jumps), toasts, `QuickAdd`, context provider |
+| `src/components/Nav.tsx` | The navigation: actions, foldable groups (`NAV_GROUPS`, `JUMP_KEYS`), badges, footer |
 | `src/components/ctx.tsx` | `AppCtx` / `useApp()`, `View` union |
 | `src/components/Views.tsx` | Focus, Mine, Waiting, Decisions, Meetings |
 | `src/components/Standards.tsx` | Standards screen: catalog, detail panel, editor, adoption-cycle form (§8.8) |
@@ -494,10 +495,10 @@ Besides creating items, notes (and Quick add) can update existing ones by issue 
   - Then `init()` and `loadItems()` run.
   - Status moves `idle → loading → ready | error`. On error, or when settings are missing, the setup screen is shown.
 - **Routing:** location hash `#/<view>`, where `View = focus | mine | waiting | decisions | standards | meetings | capture | settings`, plus `#/item/<iid>` for an item full screen (deep-linkable; the view underneath stays what it was, so browser Back returns to the list). Settings render in the setup layout, not the shell.
-- **Nav:** a "+ Meeting notes" button and the views, including **Prepare meeting** (always opens an empty Prepare screen). Badges show: Focus = overdue + due today (accent colour); Mine; Waiting; Standards = open adoption issues. **Standards** in the nav always opens the catalog (it resets any preset).
+- **Nav** (`components/Nav.tsx`): two buttons, **+ Notes** (Capture) and **Prepare** (always an empty Prepare screen), then three groups (`NAV_GROUPS`): **Follow-up** (Focus, My actions, Waiting on others), **Meetings** (Meetings, Decision log, Weekly digest) and **Domains** (Portfolio followed by my domains, Team matrix, Standards). Portfolio and my domains show when topics.yml has topics or is missing, Team matrix when it lists teams; Standards always. A group header folds and unfolds the group; folded groups are kept in `arch.nav.v1`, and a folded group shows the sum of its accent badges. Badges: Focus = overdue + due today (accent); Mine; Waiting; Standards = open adoption issues; each of my domains = overdue items (`topics.topicOverdue`, accent); Team matrix = teams with a late cell (`topics.teamsLate`, accent). The domain badges need the standards catalog (adoption issues count through their standard's category), so the nav loads it on connect when a standards repository is set. **Standards** always opens the catalog (it resets any preset). The footer is `@me`, the project path and ⚙ for Settings. Hovering an entry shows its jump keys.
 - **Top bar:** view title, **Quick add**, refresh button and busy spinner. The missing-labels banner appears under it.
 - **Quick add:** the same syntax as one line. An update line (`parseUpdate`, §6.4) is tried first. It is applied with no meeting reference after validation, and a toast shows its summary. Otherwise `parseLine` runs; if the text doesn't parse, it is retried as `TODO: <text>`, so any text becomes an action for me. A preview pops up under the input, and flags an `@user` GitLab doesn't know. Enter applies or creates and opens the item (or accepts the open suggestion); Esc closes the suggestions, then clears. The field is the one-line editor (`editor/LineEditor.tsx`, §8.9): the meeting-notes suggestions (`/` lines, `@` people, `#` items, `due:` dates) and highlighting in a single line; pasted line breaks become spaces.
-- **Keyboard:** `/` focuses Quick add; `n` opens Capture; `p` opens an empty Prepare screen. With a quick look open: `↑`/`↓` move through the list it was opened from, `Enter` opens the item full screen, `E` opens it editing the description, `C` opens it in the comment box, `Esc` closes. On a row, `Space` opens the quick look and `Enter` (or a double-click) the full screen. Shortcuts are ignored while typing (inputs, text areas and CodeMirror) and while a full-screen editor is open; the keys that open an editor are `preventDefault`ed so they are not typed into it.
+- **Keyboard:** `/` focuses Quick add; `n` opens Capture; `p` opens an empty Prepare screen; `g` then a key (within 1.5 s) jumps to a view: `f` Focus, `m` My actions, `w` Waiting, `e` Meetings, `d` Decision log, `r` Weekly digest, `o` Portfolio, `x` Team matrix, `s` Standards (`JUMP_KEYS`). The jump is checked before the quick-look keys, so `g e` never opens the editor. With a quick look open: `↑`/`↓` move through the list it was opened from, `Enter` opens the item full screen, `E` opens it editing the description, `C` opens it in the comment box, `Esc` closes. On a row, `Space` opens the quick look and `Enter` (or a double-click) the full screen. Shortcuts are ignored while typing (inputs, text areas and CodeMirror) and while a full-screen editor is open; the keys that open an editor are `preventDefault`ed so they are not typed into it.
 - **`ctx.openItem(item, list?)`** opens the quick look; `list` (IIDs) sets the ↑/↓ and ←/→ order. **`ctx.openFull(iid, focus?)`** opens `#/item/<iid>`, `focus` = `'desc' | 'comment'`.
 - **`ctx.prepare(preset?)`** opens Prepare pre-filled with `{ title?, attendees?, crews? }`. The screen is re-mounted (keyed) on every call, so it never keeps stale state from an earlier preparation.
 - **`ctx.standards(preset?)`** opens the Standards screen on a standard (`{ open: id }`) or on the editor for a new one (`{ newFrom: { title, summary, fromIid } }`); keyed like Prepare.
@@ -690,7 +691,7 @@ teams:
 - When topics.yml lists teams, they replace the teams in Settings everywhere (`Service.crews(category)`: adoption cycles, Prepare); the usual responsible person for a standard is the team's contact for the topic owning its category.
 - Items get topics as labels (§3.1): one **lead** topic and any **related** ones; the lead person is the assignee. Items created in a meeting whose title is a topic's round get that topic as lead (`captureMeeting(..., topicId)`; Capture shows "Java round: new items get the domain").
 
-**Screens** (hash routes; the **Domains** nav group shows Portfolio, Team matrix and my domains):
+**Screens** (hash routes; the **Domains** nav group shows Portfolio with my domains under it, Team matrix and Standards, §8.1):
 - `#/topics`, **Portfolio**: counts (overdue across topics, rounds in the next 7 days, open campaigns, teams late on something), one card per topic (SME, next round, overdue, initiatives; for cross-cutting: open campaigns, teams late, next deadline), All domains / My domains. Without topics.yml: the example file, Copy, and a link to create it in GitLab.
 - `#/topics/<id>`, **topic page**: SME, deputy, contacts; **+ Initiative** (decentral) or **+ Campaign** (cross-cutting); Prepare the round (attendees = SME, deputy, contacts); the round; backlog (open actions with the topic); initiatives/campaigns it leads and those it's related to; decisions; its standards with adoption per team; each team's contact and matrix cell.
 - `#/matrix`, **team × domain**: rows are teams, columns topics. A cell is what the team still owes the topic (`topics.owed`): open adoption issues for standards in the topic's categories, and open campaign issues with the topic as lead or related. ✓ nothing open · N open, on time · N late · — no contact and nothing owed. Status / Contacts, Copy as table (Markdown). A cell opens its items, with **Remind** for the late ones.
@@ -731,6 +732,7 @@ A topic with a **`baseline`** in topics.yml (in the demo: *Component updates*, c
 | `arch.capture-draft.v1` | In-progress meeting notes: `{ title, date, attendees, notes, base?, at? }` (`base` = the agenda it started from) |
 | `arch.drafts.v1` | Editor drafts by key: `desc:<pid>:<iid>`, `desc:<pid>:<iid>:mine`, `comment:<pid>:<iid>`, `std:<id>`, `std:new` → `{ content, base, at, extra? }` |
 | `arch.editor-prefs.v1` | `{ view, side, wrap, lineNumbers, syncScroll }` |
+| `arch.nav.v1` | Folded nav groups: `{ folded: ('follow-up' \| 'meetings' \| 'domains')[] }` |
 | `arch.components.v1` | The last reading of the components (§8.11), by GitLab URL: `{ at, components, errors }` |
 | `arch.demo-db.v4` | Fake GitLab database (demo mode only). v4 adds topics.yml, team groups and their projects, topic labels, two campaigns and a Java round; older databases are ignored |
 
@@ -844,6 +846,7 @@ Covered:
 - `quickadd.e2e.ts`: `/` focuses Quick add; `@` and `#` suggestions; an action added with owner and date; an unknown `@user` flagged; `DONE #7` closes the item. `items.e2e.ts` also checks that the nudge message is the editor (focus, `#` suggestion, text in the posted comment).
 - `diagrams.e2e.ts`: the demo flowchart in #9 is drawn, with **Code**/**Diagram** to switch to the source and back; a flowchart inserted from `/` is drawn in the editor's preview, and a broken one shows Mermaid's message.
 - `seed.test.mjs` (unit): the test-GitLab seeder against a small in-memory GitLab: what it creates, that a second run and `--dry-run` change nothing, that its topics.yml and build files read without problems, and the message when the top-level group is missing.
+- `nav.e2e.ts`: the three groups, a domain's and the matrix's badges, Standards under Domains; folding a group survives a reload; `g x` and `g m` jump; Prepare and ⚙ Settings.
 - `digest.e2e.ts`: the weekly digest from the nav: summary counts, the rendered sections, the Markdown view with full references, and no Post button without a digest issue.
 - `updates.e2e.ts`: the version grid (12 components, statuses, filters); selected components start an update campaign (title, teams, one team issue per team with only its components, markers); Read again closes and reopens team issues as the code changes; an approved exception counts.
 - `topics.e2e.ts`: portfolio (My topics by default, all topics, the nav); a topic page; the matrix (a late cell's items, Remind mentions the contact and keeps the date); a campaign (not affected needs a reason, fixed; the counts); a new campaign (issues per chosen team, contact, components, labels); changing an item's topics.
@@ -916,11 +919,11 @@ Each entry: **goal**, then a sketch of the approach. Effort: S = hours, M = a da
 
 ### Where things stand (keep this current at the end of every session)
 
-*Last updated 2026-12-09, after v0.8.1.*
+*Last updated 2026-12-09, after v0.9.*
 
-- **Built:** everything up to v0.8 (changelog, §15): capture, follow-up, standards with adoption, topics, team matrix, campaigns, component updates, adding to a saved meeting, retrying failed lines, the weekly digest. 109 unit tests, 31 browser tests, GitLab CI.
+- **Built:** everything up to v0.9 (changelog, §15): capture, follow-up, standards with adoption, topics, team matrix, campaigns, component updates, adding to a saved meeting, retrying failed lines, the weekly digest, the grouped navigation. 109 unit tests, 33 browser tests, GitLab CI.
 - **Done: the first run against a real GitLab (L13).** In the test group `arch-pilot-marco` on GitLab.com (Free) every flow worked, with two bugs fixed in v0.6.1: an `@user` who isn't a project member was silently left unassigned, and a new update campaign waited for the next reading before closing teams already done. Smaller findings are L23 to L26.
-- **Done since:** v0.7, add items to a saved meeting (P1-4); v0.7.1, retry failed drafts (P1-5); v0.8, weekly digest (P1-1). The plan agreed on 2026-12-09 is complete. v0.8.1 renamed topics to domains in the UI (data unchanged).
+- **Done since:** v0.7, add items to a saved meeting (P1-4); v0.7.1, retry failed drafts (P1-5); v0.8, weekly digest (P1-1). The plan agreed on 2026-12-09 is complete. v0.8.1 renamed topics to domains in the UI (data unchanged); v0.9 reorganised the navigation (Option B of the sidebar mockups).
 - **Next:** not decided yet. Candidates: the small findings L23 to L26 (seed a second member and an overdue issue, where Nudge counts from), then P1b below (nightly reading of build files, more build files) or P1-3 browser reminders.
 - **Repository:** `arch-v0.4` holds v0.4 to v0.6 and is to be merged into `main`; new work goes on a branch per feature. `CLAUDE.md` has the working rules.
 
@@ -999,6 +1002,7 @@ Each entry: **goal**, then a sketch of the approach. Effort: S = hours, M = a da
 
 | Version | Date | Changes |
 |---|---|---|
+| v0.9 | 2026-12-09 | Navigation reorganised (`Nav.tsx`): **+ Notes** and **Prepare** side by side; foldable groups Follow-up, Meetings, Domains (folding kept in `arch.nav.v1`); Standards under Domains; overdue badges on my domains and teams late on Team matrix (`topicOverdue`, `teamsLate` in `lib/topics.ts`); `g <key>` jumps with hints on hover; slim footer with ⚙ Settings. Unit tests (109) and browser tests (33). |
 | v0.8.1 | 2026-12-09 | Topics are called **domains** in the UI: nav group, titles (Domains, Team × domain), breadcrumbs, portfolio, matrix, campaign form, the item's Domains field and its toast. topics.yml, labels, settings, routes and code keep *topic*. |
 | v0.8 | 2026-12-09 | Weekly digest (P1-1): a **Weekly digest** view (`#/digest`) with overdue items, who owes what, the week's decisions, standards adoption and closed actions, as Markdown to copy or post as a comment on a digest issue set in Settings (`digestIssue`). `lib/digest.ts` (pure), `Service.postDigest`. Unit tests (109) and browser tests (31). |
 | v0.7.1 | 2026-12-09 | Retry failed drafts (P1-5, fixes L8): when items fail, the meeting is saved and Capture keeps only the failed lines, with the meeting and each error in a banner; Save becomes **Add to #N** and adds the fixed lines to that meeting. `captureMeeting` returns `failed` lines; `linesWithDetails` (parser). Unit tests (106) and browser tests (30). |
