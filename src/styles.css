@@ -31,8 +31,9 @@
   color: var(--ink);
   background: var(--bg);
 }
+/* Dark: follows the computer unless Arch's theme menu says Light or Dark (data-theme on <html>, lib/theme.ts). Keep the two blocks equal. */
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme='light']) {
     --bg: #15171a;
     --panel: #1c1f23;
     --ink: #e6e8eb;
@@ -58,6 +59,32 @@
     --j-key: #c9a2f2; --j-str: #7fd6a6; --j-num: #f3a56b; --j-com: #7b8494;
     color-scheme: dark;
   }
+}
+:root[data-theme='dark'] {
+  --bg: #15171a;
+  --panel: #1c1f23;
+  --ink: #e6e8eb;
+  --ink-2: #a5abb5;
+  --ink-3: #737a85;
+  --line: #2d3137;
+  --line-2: #25292e;
+  --nav: #0f1113;
+  --accent: #ea580c;
+  --action: #fb923c;
+  --decision: #4ade80;
+  --standard: #c084fc;
+  --meeting: #60a5fa;
+  --sunken: #22262b;
+  --line-strong: #3a4048;
+  --info: #60a5fa;
+  --ok: #4ade80;
+  --err: #f87171;
+  --warn: #fbbf24;
+  --sel: rgb(234 88 12 / 0.28);
+  --hit: rgb(240 190 40 / 0.28);
+  --shadow: 0 14px 44px rgb(0 0 0 / 0.55);
+  --j-key: #c9a2f2; --j-str: #7fd6a6; --j-num: #f3a56b; --j-com: #7b8494;
+  color-scheme: dark;
 }
 * { box-sizing: border-box; }
 body { margin: 0; }
@@ -108,11 +135,24 @@ button:disabled { opacity: 0.45; cursor: default; }
 .nav-icon { width: 16px; text-align: center; opacity: 0.8; }
 .nav-count { margin-left: auto; font-size: 11px; background: #ffffff20; border-radius: 10px; padding: 0 7px; }
 .nav-count.alert { background: var(--accent); color: #fff; }
-.nav-foot { margin-top: auto; display: flex; align-items: center; gap: 8px; padding: 8px 4px 0 10px; border-top: 1px solid #ffffff14; font-size: 12px; }
-.nav-foot .me { color: #fff; font-weight: 600; }
-.nav-foot .proj { color: var(--ink-3); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.nav-foot .gear { background: none; border: 0; color: var(--nav-ink); font-size: 16px; padding: 4px 6px; }
-.nav-foot .gear:hover { background: #ffffff10; }
+.nav-foot { margin-top: auto; position: relative; padding-top: 8px; border-top: 1px solid #ffffff14; font-size: 12px; }
+.me-btn { display: flex; align-items: center; gap: 8px; width: 100%; background: none; border: 0; border-radius: 6px; padding: 5px 8px 5px 10px; color: var(--nav-ink); text-align: left; }
+.me-btn:hover, .me-btn.open { background: #ffffff10; }
+.me-btn .me { color: #fff; font-weight: 600; }
+.me-btn .proj { color: var(--ink-3); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.me-btn .caret { font-size: 10px; opacity: 0.6; }
+.user-menu { position: absolute; left: 0; right: 0; bottom: calc(100% + 6px); z-index: 20; background: #2a2f36; color: #e6e8eb; border: 1px solid #ffffff22; border-radius: 8px; padding: 8px; box-shadow: 0 12px 32px rgb(0 0 0 / 0.45); font-size: 13px; }
+:root[data-theme='dark'] .user-menu { background: #22262b; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme='light']) .user-menu { background: #22262b; } }
+.um-h { font-weight: 600; padding: 2px 4px 8px; border-bottom: 1px solid #ffffff14; margin-bottom: 8px; }
+.um-h span { display: block; font-weight: 400; color: #8b929c; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.um-l { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: #8b929c; padding: 0 4px 4px; }
+.um-seg { display: flex; border: 1px solid #ffffff22; border-radius: 6px; overflow: hidden; margin-bottom: 8px; }
+.um-seg button { flex: 1; background: none; border: 0; border-radius: 0; color: #c9ced6; padding: 5px 2px; font-size: 12px; white-space: nowrap; }
+.um-seg button:hover { background: #ffffff10; }
+.um-seg button.on { background: var(--accent); color: #fff; }
+.um-i { display: flex; width: 100%; align-items: center; gap: 8px; background: none; border: 0; border-top: 1px solid #ffffff14; border-radius: 0; color: #c9ced6; padding: 8px 4px 4px; font-size: 13px; text-align: left; }
+.um-i:hover { color: #fff; }
 .nav-actions { display: flex; gap: 6px; margin-bottom: 12px; }
 .nav-actions button { padding: 7px 8px; font-size: 13px; min-width: 0; }
 .nav-actions .capture-btn { flex: 1; margin: 0; gap: 6px; white-space: nowrap; }

@@ -1,6 +1,7 @@
-/* The left navigation: two meeting actions, then foldable groups (Follow-up, Meetings, Domains), then a slim footer. */
-import { useEffect, useState } from 'react';
+/* The left navigation: two meeting actions, then foldable groups (Follow-up, Meetings, Domains), then a slim footer whose @name opens the theme and settings menu. */
+import { useEffect, useRef, useState } from 'react';
 import { isMine, isOverdue, isTrackable, isWaiting } from '../lib/model';
+import { THEMES, loadTheme, setTheme, type Theme } from '../lib/theme';
 import { myTopics, teamsLate, topicOverdue } from '../lib/topics';
 import { ArchMark } from './ArchMark';
 import { topicHref, useHash, useStdCategories } from './Topics';
@@ -149,15 +150,78 @@ export function Nav({ view, onSettings }: { view: View; onSettings: () => void }
           </div>
         );
       })}
-      <div className="nav-foot">
-        <span className="me">@{me}</span>
-        <span className="proj" title={svc.project.path_with_namespace}>
-          {svc.project.path_with_namespace}
-        </span>
-        <button className="gear" id="nav-settings" onClick={onSettings} title="Settings" aria-label="Settings">
-          ⚙
-        </button>
-      </div>
+      <UserMenu me={me} project={svc.project.path_with_namespace} onSettings={onSettings} />
     </nav>
+  );
+}
+
+const THEME_LABEL: Record<Theme, [string, string]> = { system: ['◐', 'System'], light: ['☀', 'Light'], dark: ['☾', 'Dark'] };
+
+/** The footer: @name and the project; a click opens a small menu with the theme switch and Settings. */
+function UserMenu({ me, project, onSettings }: { me: string; project: string; onSettings: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [theme, setThemeState] = useState<Theme>(loadTheme);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: MouseEvent) => {
+      if (!ref.current?.contains(e.target as Node)) setOpen(false);
+    };
+    const esc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', away);
+    document.addEventListener('keydown', esc, true);
+    return () => {
+      document.removeEventListener('mousedown', away);
+      document.removeEventListener('keydown', esc, true);
+    };
+  }, [open]);
+  const pick = (t: Theme) => {
+    setTheme(t);
+    setThemeState(t);
+  };
+  return (
+    <div className="nav-foot" ref={ref}>
+      {open && (
+        <div className="user-menu" id="user-menu" role="menu">
+          <div className="um-h">
+            @{me}
+            <span title={project}>{project}</span>
+          </div>
+          <div className="um-l" id="um-theme-label">
+            Theme
+          </div>
+          <div className="um-seg" role="radiogroup" aria-labelledby="um-theme-label">
+            {THEMES.map((t) => (
+              <button key={t} role="radio" aria-checked={theme === t} className={theme === t ? 'on' : ''} data-theme={t} onClick={() => pick(t)}>
+                <span aria-hidden="true">{THEME_LABEL[t][0]}</span> {THEME_LABEL[t][1]}
+              </button>
+            ))}
+          </div>
+          <button
+            className="um-i"
+            id="nav-settings"
+            role="menuitem"
+            onClick={() => {
+              setOpen(false);
+              onSettings();
+            }}
+          >
+            <span aria-hidden="true">⚙</span> Settings
+          </button>
+        </div>
+      )}
+      <button className={`me-btn ${open ? 'open' : ''}`} id="nav-me" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)} title="Theme and settings">
+        <span className="me">@{me}</span>
+        <span className="proj">{project}</span>
+        <span className="caret" aria-hidden="true">
+          ▴
+        </span>
+      </button>
+    </div>
   );
 }

@@ -1,7 +1,7 @@
 # Arch: Product & Technical Specification
 
 > Audience: engineers and AI coding agents extending this codebase.
-> Status: v0.9 (2026-12-09: navigation in foldable groups; v0.8.1: topics are called domains in the UI; v0.8: weekly digest; v0.7.1: retry the items that failed when a meeting was saved; v0.7: add items to a saved meeting; v0.6.1: fixes from the first real-GitLab run; v0.6, 2026-12-04: component updates: version grid and update campaigns checked against the code; v0.5: decentral and cross-cutting topics, team × topic matrix, campaigns; v0.4.3: Mermaid diagrams are drawn in the page; v0.4.2: Quick add and the nudge message use the editor; v0.4.1: browser tests with Playwright; v0.4: full-screen editors built on GitLab Everything's Markdown editor, read-only quick look; see §15 Changelog). This document describes **what exists today**. §12 lists known gaps and §13 a prioritized enhancement backlog.
+> Status: v0.9.1 (2026-12-09: light/dark theme menu on @name; v0.9: navigation in foldable groups; v0.8.1: topics are called domains in the UI; v0.8: weekly digest; v0.7.1: retry the items that failed when a meeting was saved; v0.7: add items to a saved meeting; v0.6.1: fixes from the first real-GitLab run; v0.6, 2026-12-04: component updates: version grid and update campaigns checked against the code; v0.5: decentral and cross-cutting topics, team × topic matrix, campaigns; v0.4.3: Mermaid diagrams are drawn in the page; v0.4.2: Quick add and the nudge message use the editor; v0.4.1: browser tests with Playwright; v0.4: full-screen editors built on GitLab Everything's Markdown editor, read-only quick look; see §15 Changelog). This document describes **what exists today**. §12 lists known gaps and §13 a prioritized enhancement backlog.
 > Keep this file current: any change to behaviour, data contracts or architecture must update the matching section in the same change.
 
 ---
@@ -95,7 +95,7 @@ TypeScript is `strict` with `noUnusedLocals` and `noUnusedParameters`. There is 
 | `src/lib/service.ts` | `Service`: all use cases that touch GitLab |
 | `src/lib/demo.ts` | Fake GitLab (`createFakeGitLab`, `seedDb`, `resetDemo`) |
 | `src/App.tsx` | Shell: settings/connection lifecycle, routing, keyboard (incl. `g` jumps), toasts, `QuickAdd`, context provider |
-| `src/components/Nav.tsx` | The navigation: actions, foldable groups (`NAV_GROUPS`, `JUMP_KEYS`), badges, footer |
+| `src/components/Nav.tsx` | The navigation: actions, foldable groups (`NAV_GROUPS`, `JUMP_KEYS`), badges, footer with the @name menu (theme, Settings) |
 | `src/components/ctx.tsx` | `AppCtx` / `useApp()`, `View` union |
 | `src/components/Views.tsx` | Focus, Mine, Waiting, Decisions, Meetings |
 | `src/components/Standards.tsx` | Standards screen: catalog, detail panel, editor, adoption-cycle form (§8.8) |
@@ -126,11 +126,13 @@ TypeScript is `strict` with `noUnusedLocals` and `noUnusedParameters`. There is 
 | `src/components/ArchMark.tsx` | The app's arch logo as an inline SVG component |
 | `public/arch.svg` | Favicon (same geometry as `ArchMark`) |
 | `src/components/ui.tsx` | Small presentational pieces (KindTag, Avatar, Due, Progress, Section, Empty) and label text maps |
-| `src/styles.css` | All styling. CSS variables, light theme plus `prefers-color-scheme: dark` |
+| `src/lib/theme.ts` | Light/dark choice: `loadTheme`, `setTheme`, `isDark` (stored in `arch.theme.v1`, applied as `data-theme` on `<html>`) |
+| `src/styles.css` | All styling. CSS variables, light theme plus dark (`prefers-color-scheme: dark` unless `data-theme='light'`, or `data-theme='dark'`) |
 | `tests/core.test.ts` | Unit tests (dates, parser, model) and service tests against the fake GitLab |
 | `tests/standards.test.ts` | Document format, versions, wiki rendering; standards service against the fake (proposals, merge, publish, moves, stale changes, cycles, group wiki); CI sync |
 | `tests/prep.test.ts` | Update syntax, prep gathering, agenda rendering, applying updates against the fake GitLab |
 | `tests/migration.test.ts` | Legacy storage-key migration |
+| `tests/theme.test.ts` | Theme choice, `data-theme` and `isDark` |
 | `e2e/*.e2e.ts`, `e2e/fixtures.ts`, `playwright.config.ts` | Browser tests in demo mode (§10) |
 | `.gitlab-ci.yml` | GitLab CI/CD: job `unit` (unit tests, CI sync build) and job `e2e` (browser tests) on merge requests and branch pushes, with JUnit reports shown in the merge request |
 | `tests/editor.test.ts` | Renderer, diff, tables, checks, markers, meeting preview, completions; task ticking against the fake |
@@ -495,7 +497,7 @@ Besides creating items, notes (and Quick add) can update existing ones by issue 
   - Then `init()` and `loadItems()` run.
   - Status moves `idle → loading → ready | error`. On error, or when settings are missing, the setup screen is shown.
 - **Routing:** location hash `#/<view>`, where `View = focus | mine | waiting | decisions | standards | meetings | capture | settings`, plus `#/item/<iid>` for an item full screen (deep-linkable; the view underneath stays what it was, so browser Back returns to the list). Settings render in the setup layout, not the shell.
-- **Nav** (`components/Nav.tsx`): two buttons, **+ Notes** (Capture) and **Prepare** (always an empty Prepare screen), then three groups (`NAV_GROUPS`): **Follow-up** (Focus, My actions, Waiting on others), **Meetings** (Meetings, Decision log, Weekly digest) and **Domains** (Portfolio followed by my domains, Team matrix, Standards). Portfolio and my domains show when topics.yml has topics or is missing, Team matrix when it lists teams; Standards always. A group header folds and unfolds the group; folded groups are kept in `arch.nav.v1`, and a folded group shows the sum of its accent badges. Badges: Focus = overdue + due today (accent); Mine; Waiting; Standards = open adoption issues; each of my domains = overdue items (`topics.topicOverdue`, accent); Team matrix = teams with a late cell (`topics.teamsLate`, accent). The domain badges need the standards catalog (adoption issues count through their standard's category), so the nav loads it on connect when a standards repository is set. **Standards** always opens the catalog (it resets any preset). The footer is `@me`, the project path and ⚙ for Settings. Hovering an entry shows its jump keys.
+- **Nav** (`components/Nav.tsx`): two buttons, **+ Notes** (Capture) and **Prepare** (always an empty Prepare screen), then three groups (`NAV_GROUPS`): **Follow-up** (Focus, My actions, Waiting on others), **Meetings** (Meetings, Decision log, Weekly digest) and **Domains** (Portfolio followed by my domains, Team matrix, Standards). Portfolio and my domains show when topics.yml has topics or is missing, Team matrix when it lists teams; Standards always. A group header folds and unfolds the group; folded groups are kept in `arch.nav.v1`, and a folded group shows the sum of its accent badges. Badges: Focus = overdue + due today (accent); Mine; Waiting; Standards = open adoption issues; each of my domains = overdue items (`topics.topicOverdue`, accent); Team matrix = teams with a late cell (`topics.teamsLate`, accent). The domain badges need the standards catalog (adoption issues count through their standard's category), so the nav loads it on connect when a standards repository is set. **Standards** always opens the catalog (it resets any preset). The footer is `@me` and the project path, one button (`#nav-me`) that opens a small menu above it: a **Theme** switch (System, Light, Dark; see §8.6) and **Settings** (`#nav-settings`). The menu closes on Escape, a click outside, or choosing Settings; picking a theme keeps it open. Hovering an entry shows its jump keys.
 - **Top bar:** view title, **Quick add**, refresh button and busy spinner. The missing-labels banner appears under it.
 - **Quick add:** the same syntax as one line. An update line (`parseUpdate`, §6.4) is tried first. It is applied with no meeting reference after validation, and a toast shows its summary. Otherwise `parseLine` runs; if the text doesn't parse, it is retried as `TODO: <text>`, so any text becomes an action for me. A preview pops up under the input, and flags an `@user` GitLab doesn't know. Enter applies or creates and opens the item (or accepts the open suggestion); Esc closes the suggestions, then clears. The field is the one-line editor (`editor/LineEditor.tsx`, §8.9): the meeting-notes suggestions (`/` lines, `@` people, `#` items, `due:` dates) and highlighting in a single line; pasted line breaks become spaces.
 - **Keyboard:** `/` focuses Quick add; `n` opens Capture; `p` opens an empty Prepare screen; `g` then a key (within 1.5 s) jumps to a view: `f` Focus, `m` My actions, `w` Waiting, `e` Meetings, `d` Decision log, `r` Weekly digest, `o` Portfolio, `x` Team matrix, `s` Standards (`JUMP_KEYS`). The jump is checked before the quick-look keys, so `g e` never opens the editor. With a quick look open: `↑`/`↓` move through the list it was opened from, `Enter` opens the item full screen, `E` opens it editing the description, `C` opens it in the comment box, `Esc` closes. On a row, `Space` opens the quick look and `Enter` (or a double-click) the full screen. Shortcuts are ignored while typing (inputs, text areas and CodeMirror) and while a full-screen editor is open; the keys that open an editor are `preventDefault`ed so they are not typed into it.
@@ -571,7 +573,7 @@ Teams are entered as a textarea, one per line: `Name | @team-handle | @usual-res
 
 ### 8.6 Visual design
 
-- CSS variables in `:root`, dark theme via `prefers-color-scheme`. Dark navigation sidebar and warm off-white content. Accent `#c2410c`.
+- CSS variables in `:root`. **Theme** (`lib/theme.ts`): *System* (default) follows the computer through `prefers-color-scheme`; *Light* and *Dark* override it. The choice is kept in `arch.theme.v1` (absent = System) and applied before the first render as `data-theme` on `<html>`; System removes the attribute, so following the computer needs no script. The dark variables appear twice in `styles.css` (the media query and `[data-theme='dark']`): keep them equal. Mermaid diagrams use `isDark()`; diagrams already drawn keep their colours until the view redraws. Dark navigation sidebar and warm off-white content. Accent `#c2410c`.
 - Kind colours: action orange, decision green, standards and adoption purple, meeting blue.
 - Layout: grid with a 228 px nav, content, and a 460 px quick look when open. Below 1100 px the quick look becomes an overlay and the board/stats reflow. Full-screen editors are fixed overlays over the shell (`.fs`); below 1100 px their side panel floats over the text and the item rail moves under the main column.
 
@@ -666,7 +668,7 @@ The editor core is copied from GitLab Everything's wiki editor (`src/wiki/editor
 - **Checks** run 400 ms after typing and show in the gutter, as underlines and in the Checks tab: heading jumps, duplicate headings, missing space after `#`, links/images without target or text, `javascript:` links, `<script>`, table rows with the wrong cell count, unclosed code blocks; plus the mode's own checks (§8.4, §8.8).
 - **Views:** Write, Split (preview scrolls with the source and back, "Scroll together"), Preview, Changes (line diff, unchanged runs collapsed with 3 lines of context). View, side panel, wrap, line numbers and scroll sync are remembered per browser.
 - **Rendering** (`markdown.ts`): a GitLab Flavored Markdown subset: headings, emphasis, strikethrough, highlight, inline and fenced code, tables with alignment, nested and task lists, quotes, GitLab alerts (`> [!NOTE]` …), `<details>`, `[[_TOC_]]`, footnotes, reference links, autolinks, images (http(s) and `data:image` only), `#123` (links to loaded items), `!12`, `@user`, a small set of inline tags. Math is shown as code (GitLab renders it). Mermaid blocks are drawn (below). Every top-level block carries `data-line` for scroll sync and task toggles. `MarkdownView` passes the HTML through DOMPurify before it reaches the DOM.
-- **Mermaid diagrams** (`diagrams.ts`): a ` ```mermaid ` block is drawn as a diagram wherever Markdown is shown: descriptions, previews, quick look, standards, comments. The renderer emits the block with its source as the fallback; `MarkdownView` then draws it. Mermaid (large) is loaded only when the first diagram appears. It runs with `securityLevel: 'strict'` (no clicks, no HTML in labels) and plain SVG labels, and its SVG goes through DOMPurify (SVG profile, no `foreignObject`, links or scripts). The theme follows the system's light or dark mode. Drawn diagrams are cached by theme and source, so the live preview stays fast; while a diagram's source is broken, the last good drawing stays, dimmed, with Mermaid's message ("Can't draw this diagram: …"), or the source is shown if there was none. **Code** in the block's header shows the source, **Copy** copies it.
+- **Mermaid diagrams** (`diagrams.ts`): a ` ```mermaid ` block is drawn as a diagram wherever Markdown is shown: descriptions, previews, quick look, standards, comments. The renderer emits the block with its source as the fallback; `MarkdownView` then draws it. Mermaid (large) is loaded only when the first diagram appears. It runs with `securityLevel: 'strict'` (no clicks, no HTML in labels) and plain SVG labels, and its SVG goes through DOMPurify (SVG profile, no `foreignObject`, links or scripts). The theme follows Arch's light or dark theme (`isDark`). Drawn diagrams are cached by theme and source, so the live preview stays fast; while a diagram's source is broken, the last good drawing stays, dimmed, with Mermaid's message ("Can't draw this diagram: …"), or the source is shown if there was none. **Code** in the block's header shows the source, **Copy** copies it.
 - **Drafts** (`drafts.ts`): unsaved text per document, written 400 ms after a change; dropped on save or discard. A `beforeunload` warning protects unsaved description edits.
 
 ### 8.10 Domains (topics) (`Topics.tsx`, logic in `lib/topics.ts`)
@@ -733,6 +735,7 @@ A topic with a **`baseline`** in topics.yml (in the demo: *Component updates*, c
 | `arch.drafts.v1` | Editor drafts by key: `desc:<pid>:<iid>`, `desc:<pid>:<iid>:mine`, `comment:<pid>:<iid>`, `std:<id>`, `std:new` → `{ content, base, at, extra? }` |
 | `arch.editor-prefs.v1` | `{ view, side, wrap, lineNumbers, syncScroll }` |
 | `arch.nav.v1` | Folded nav groups: `{ folded: ('follow-up' \| 'meetings' \| 'domains')[] }` |
+| `arch.theme.v1` | `light` or `dark`; absent = follow the computer (§8.6) |
 | `arch.components.v1` | The last reading of the components (§8.11), by GitLab URL: `{ at, components, errors }` |
 | `arch.demo-db.v4` | Fake GitLab database (demo mode only). v4 adds topics.yml, team groups and their projects, topic labels, two campaigns and a Java round; older databases are ignored |
 
@@ -828,6 +831,7 @@ Projects: `architecture/follow-ups` (id 11) and `architecture/standards` (id 12)
   - the rejection cases
   - quick-add updates with reassignment
 - `migration.test.ts`: legacy storage keys.
+- `theme.test.ts`: stored theme values, `data-theme`, and `isDark` with and without a choice.
 - `editor.test.ts`: renderer (blocks, escaping, markers dropped, item references, alerts, tables, line offsets, outline, word count); diff and collapsing; tables; Markdown, meeting and standard checks; marker split/join and task toggling (including moved lines and a vanished task); meeting preview cards; slash menu per mode and `due:` suggestions; ticking a task against the fake while someone edited the issue, with markers and history notes kept.
 
 **Rule:** new parser or date behaviour needs a unit test. A new service use case needs a fake-backed test, and any new endpoint must be added to the fake.
@@ -846,7 +850,7 @@ Covered:
 - `quickadd.e2e.ts`: `/` focuses Quick add; `@` and `#` suggestions; an action added with owner and date; an unknown `@user` flagged; `DONE #7` closes the item. `items.e2e.ts` also checks that the nudge message is the editor (focus, `#` suggestion, text in the posted comment).
 - `diagrams.e2e.ts`: the demo flowchart in #9 is drawn, with **Code**/**Diagram** to switch to the source and back; a flowchart inserted from `/` is drawn in the editor's preview, and a broken one shows Mermaid's message.
 - `seed.test.mjs` (unit): the test-GitLab seeder against a small in-memory GitLab: what it creates, that a second run and `--dry-run` change nothing, that its topics.yml and build files read without problems, and the message when the top-level group is missing.
-- `nav.e2e.ts`: the three groups, a domain's and the matrix's badges, Standards under Domains; folding a group survives a reload; `g x` and `g m` jump; Prepare and ⚙ Settings.
+- `nav.e2e.ts`: the three groups, a domain's and the matrix's badges, Standards under Domains; folding a group survives a reload; `g x` and `g m` jump; Prepare and Settings (through the @name menu); the theme menu sets `data-theme` and the dark variables, survives a reload, and closes on Escape and a click outside.
 - `digest.e2e.ts`: the weekly digest from the nav: summary counts, the rendered sections, the Markdown view with full references, and no Post button without a digest issue.
 - `updates.e2e.ts`: the version grid (12 components, statuses, filters); selected components start an update campaign (title, teams, one team issue per team with only its components, markers); Read again closes and reopens team issues as the code changes; an approved exception counts.
 - `topics.e2e.ts`: portfolio (My topics by default, all topics, the nav); a topic page; the matrix (a late cell's items, Remind mentions the contact and keeps the date); a campaign (not affected needs a reason, fixed; the counts); a new campaign (issues per chosen team, contact, components, labels); changing an item's topics.
@@ -859,7 +863,7 @@ Selectors are the ids and `data-*` attributes the screens already have (`#captur
 - The Playwright image tag must equal the `@playwright/test` version, which is therefore pinned exactly in `package.json`; upgrade both together.
 - `npm ci` needs the npm registry (or the company's npm mirror via `.npmrc`).
 
-Not covered yet: a real GitLab instance; Firefox and Safari; narrow windows and dark mode.
+Not covered yet: a real GitLab instance; Firefox and Safari; narrow windows; dark mode is only checked through its variables, not with screenshots.
 
 ---
 
@@ -919,11 +923,11 @@ Each entry: **goal**, then a sketch of the approach. Effort: S = hours, M = a da
 
 ### Where things stand (keep this current at the end of every session)
 
-*Last updated 2026-12-09, after v0.9.*
+*Last updated 2026-12-09, after v0.9.1.*
 
-- **Built:** everything up to v0.9 (changelog, §15): capture, follow-up, standards with adoption, topics, team matrix, campaigns, component updates, adding to a saved meeting, retrying failed lines, the weekly digest, the grouped navigation. 109 unit tests, 33 browser tests, GitLab CI.
+- **Built:** everything up to v0.9.1 (changelog, §15): capture, follow-up, standards with adoption, topics, team matrix, campaigns, component updates, adding to a saved meeting, retrying failed lines, the weekly digest, the grouped navigation, a light/dark theme menu. 112 unit tests, 34 browser tests, GitLab CI.
 - **Done: the first run against a real GitLab (L13).** In the test group `arch-pilot-marco` on GitLab.com (Free) every flow worked, with two bugs fixed in v0.6.1: an `@user` who isn't a project member was silently left unassigned, and a new update campaign waited for the next reading before closing teams already done. Smaller findings are L23 to L26.
-- **Done since:** v0.7, add items to a saved meeting (P1-4); v0.7.1, retry failed drafts (P1-5); v0.8, weekly digest (P1-1). The plan agreed on 2026-12-09 is complete. v0.8.1 renamed topics to domains in the UI (data unchanged); v0.9 reorganised the navigation (Option B of the sidebar mockups).
+- **Done since:** v0.7, add items to a saved meeting (P1-4); v0.7.1, retry failed drafts (P1-5); v0.8, weekly digest (P1-1). The plan agreed on 2026-12-09 is complete. v0.8.1 renamed topics to domains in the UI (data unchanged); v0.9 reorganised the navigation (Option B of the sidebar mockups); v0.9.1 added the theme menu on @name (Option C of the theme mockups; the dark palette stays graphite, a warm dark was mocked up but not chosen).
 - **Next:** not decided yet. Candidates: the small findings L23 to L26 (seed a second member and an overdue issue, where Nudge counts from), then P1b below (nightly reading of build files, more build files) or P1-3 browser reminders.
 - **Repository:** `arch-v0.4` holds v0.4 to v0.6 and is to be merged into `main`; new work goes on a branch per feature. `CLAUDE.md` has the working rules.
 
@@ -1002,6 +1006,7 @@ Each entry: **goal**, then a sketch of the approach. Effort: S = hours, M = a da
 
 | Version | Date | Changes |
 |---|---|---|
+| v0.9.1 | 2026-12-09 | Light/dark theme: the footer's @name opens a menu with **Theme** (System, Light, Dark) and **Settings**, replacing ⚙ (`Nav.tsx`, `lib/theme.ts`, `arch.theme.v1`, `data-theme` on `<html>`); Mermaid follows the chosen theme. Unit tests (112) and browser tests (34). |
 | v0.9 | 2026-12-09 | Navigation reorganised (`Nav.tsx`): **+ Notes** and **Prepare** side by side; foldable groups Follow-up, Meetings, Domains (folding kept in `arch.nav.v1`); Standards under Domains; overdue badges on my domains and teams late on Team matrix (`topicOverdue`, `teamsLate` in `lib/topics.ts`); `g <key>` jumps with hints on hover; slim footer with ⚙ Settings. Unit tests (109) and browser tests (33). |
 | v0.8.1 | 2026-12-09 | Topics are called **domains** in the UI: nav group, titles (Domains, Team × domain), breadcrumbs, portfolio, matrix, campaign form, the item's Domains field and its toast. topics.yml, labels, settings, routes and code keep *topic*. |
 | v0.8 | 2026-12-09 | Weekly digest (P1-1): a **Weekly digest** view (`#/digest`) with overdue items, who owes what, the week's decisions, standards adoption and closed actions, as Markdown to copy or post as a comment on a digest issue set in Settings (`digestIssue`). `lib/digest.ts` (pure), `Service.postDigest`. Unit tests (109) and browser tests (31). |
