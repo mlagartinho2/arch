@@ -1,0 +1,499 @@
+/*
+ * The rich text editor (ProseMirror): edits a Markdown text as formatted text and gives back Markdown on every change.
+ * Loaded on demand (React.lazy) the first time someone switches to rich text. Arch-specific: not part of the editor
+ * ported from GitLab Everything.
+ */
+import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
+import { baseKeymap, chainCommands, createParagraphNear, liftEmptyBlock, newlineInCode, splitBlock, toggleMark } from 'prosemirror-commands';
+import { dropCursor } from 'prosemirror-dropcursor';
+import { gapCursor } from 'prosemirror-gapcursor';
+import { history } from 'prosemirror-history';
+import { InputRule, inputRules, textblockTypeInputRule, undoInputRule, wrappingInputRule } from 'prosemirror-inputrules';
+import { keymap } from 'prosemirror-keymap';
+import { Fragment, Slice, type MarkType, type Node } from 'prosemirror-model';
+import { splitListItem } from 'prosemirror-schema-list';
+import { EditorState, Plugin, PluginKey, TextSelection, type Command } from 'prosemirror-state';
+import { Decoration, DecorationSet, EditorView, type NodeView } from 'prosemirror-view';
+import { isInTable, tableEditing } from 'prosemirror-tables';
+import { dueTokens, slashFor, type EditorMode, type ItemRef, type Person } from '../completions';
+import type { ArchKnowledge } from '../setup';
+import { codeBlock, exitBlock, insertTable, liftListItem, normalizeTables, RICH_COMMANDS, setHeading, sinkListItem, TABLE_OPS, tableTab, toggleList, toggleQuote, type RichTableOp } from './commands';
+import { markdownFragment, parseMarkdown, serializeMarkdown, type RichSource } from './markdown';
+import { richSchema as S } from './schema';
+
+export interface RichHandle {
+  /** Runs a toolbar command; false when rich text has no such command. */
+  run: (id: string) => boolean;
+  insertTable: (cols: number, rows: number) => void;
+  tableOp: (op: RichTableOp) => boolean;
+  codeBlock: (lang: string) => void;
+  /** Replaces the whole text. */
+  setText: (text: string) => void;
+  focus: () => void;
+  /** Re-draws the @ and # chips after what the editor knows (people, items) changed. */
+  refresh: () => void;
+}
+
+export interface RichData {
+  mode: EditorMode;
+  today: string;
+  people: (query: string) => Promise<Person[]>;
+  items: () => ItemRef[];
+}
+
+interface Props {
+  initial: string;
+  onChange: (text: string) => void;
+  data: RichData;
+  knowledge?: ArchKnowledge | null;
+  placeholder: string;
+  label: string;
+  id?: string;
+  autoFocus?: boolean;
+  onSave?: () => void;
+}
+
+/* ---------- task items: a real checkbox ---------- */
+
+class ListItemView implements NodeView {
+  dom: HTMLElement;
+  contentDOM: HTMLElement;
+  box: HTMLInputElement | null = null;
+  constructor(private node: Node, view: EditorView, getPos: () => number | undefined) {
+    this.dom = document.createElement('li');
+    if (node.attrs.checked !== null) {
+      const box = document.createElement('input');
+      box.type = 'checkbox';
+      box.className = 'task';
+      box.contentEditable = 'false';
+      box.setAttribute('aria-label', 'Task');
+      box.addEventListener('mousedown', (e) => e.preventDefault());
+      box.addEventListener('click', (e) => {
+        e.preventDefault();
+        const pos = getPos();
+        if (pos === undefined) return;
+        view.dispatch(view.state.tr.setNodeMarkup(pos, undefined, { ...this.node.attrs, checked: !this.node.attrs.checked }));
+      });
+      this.box = box;
+      this.dom.appendChild(box);
+    }
+    this.contentDOM = document.createElement('div');
+    this.contentDOM.className = 'tt';
+    this.dom.appendChild(this.contentDOM);
+    this.sync();
+  }
+  private sync() {
+    const c = this.node.attrs.checked;
+    this.dom.className = c === null ? '' : `task${c ? ' done' : ''}`;
+    if (this.box) this.box.checked = Boolean(c);
+  }
+  update(node: Node) {
+    if (node.type !== this.node.type || (node.attrs.checked === null) !== (this.node.attrs.checked === null)) return false;
+    this.node = node;
+    this.sync();
+    return true;
+  }
+  stopEvent(e: Event) { return e.target === this.box; }
+  ignoreMutation(m: MutationRecord | { type: 'selection'; target: globalThis.Node }) { return m.target === this.box; }
+}
+
+/* ---------- Markdown shortcuts while typing ---------- */
+
+function markRule(re: RegExp, type: MarkType) {
+  return new InputRule(re, (state, match, start, end) => {
+    const inner = match[2];
+    const lead = match[1] ?? '';
+    const from = start + lead.length;
+    if (state.doc.rangeHasMark(from, end, S.marks.code)) return null;
+    const tr = state.tr.replaceWith(from, end, S.text(inner, [...state.doc.resolve(from).marks(), type.create()]));
+    tr.removeStoredMark(type);
+    return tr;
+  });
+}
+
+const taskRule = new InputRule(/^\[( |x|X)?\]\s$/, (state, match, start, end) => {
+  const checked = (match[1] ?? ' ').toLowerCase() === 'x';
+  const $start = state.doc.resolve(start);
+  const item = $start.depth >= 2 ? $start.node(-1) : null;
+  if (item && item.type === S.nodes.list_item && $start.index(-1) === 0) {
+    const tr = state.tr.delete(start, end);
+    tr.setNodeMarkup($start.before(-1), undefined, { ...item.attrs, checked });
+    return tr;
+  }
+  const tr = state.tr.delete(start, end);
+  const $from = tr.doc.resolve(start);
+  const range = $from.blockRange();
+  if (!range) return null;
+  const list = S.nodes.bullet_list.create(null, S.nodes.list_item.create({ checked }, $from.parent.copy($from.parent.content)));
+  tr.replaceWith(range.start, range.end, list);
+  tr.setSelection(TextSelection.near(tr.doc.resolve(range.start + 3)));
+  return tr;
+});
+
+const rules = inputRules({
+  rules: [
+    textblockTypeInputRule(/^(#{1,6})\s$/, S.nodes.heading, (m) => ({ level: m[1].length })),
+    wrappingInputRule(/^\s*>\s$/, S.nodes.blockquote),
+    taskRule,
+    wrappingInputRule(/^\s*[-+*]\s$/, S.nodes.bullet_list),
+    wrappingInputRule(/^(\d+)\.\s$/, S.nodes.ordered_list, (m) => ({ order: Number(m[1]) }), (m, n) => n.childCount + n.attrs.order === Number(m[1])),
+    textblockTypeInputRule(/^```([\w-]*)\s$/, S.nodes.code_block, (m) => ({ language: m[1] })),
+    new InputRule(/^(?:---|___|\*\*\*)\s$/, (state, _m, start) => {
+      const $s = state.doc.resolve(start);
+      if ($s.parent.type !== S.nodes.paragraph || $s.depth !== 1) return null;
+      const tr = state.tr.replaceWith($s.before(), $s.after(), [S.nodes.horizontal_rule.create(), S.nodes.paragraph.create()]);
+      return tr.setSelection(TextSelection.near(tr.doc.resolve($s.before() + 2)));
+    }),
+    markRule(/(^|[^*])\*\*([^*\s](?:[^*]*[^*\s])?)\*\*$/, S.marks.strong),
+    markRule(/(^|[^_\w])__([^_\s](?:[^_]*[^_\s])?)__$/, S.marks.strong),
+    markRule(/(^|[^*\w])\*([^*\s](?:[^*]*[^*\s])?)\*$/, S.marks.em),
+    markRule(/(^|[^_\w])_([^_\s](?:[^_]*[^_\s])?)_$/, S.marks.em),
+    markRule(/(^|[^~])~~([^~\s](?:[^~]*[^~\s])?)~~$/, S.marks.strike),
+    markRule(/(^|[^`])`([^`]+)`$/, S.marks.code),
+  ],
+});
+
+/* ---------- @mentions and #refs as chips ---------- */
+
+const chipsKey = new PluginKey<DecorationSet>('arch-chips');
+function chips(know: () => ArchKnowledge | null | undefined) {
+  const build = (doc: Node) => {
+    const k = know();
+    const decos: Decoration[] = [];
+    doc.descendants((node, pos, parent) => {
+      if (parent?.type.spec.code) return false;
+      if (!node.isText || node.marks.some((m) => m.type === S.marks.code || m.type === S.marks.link)) return true;
+      const t = node.text!;
+      for (const m of t.matchAll(/(^|[\s(])@([\w][\w.-]*[\w]|[\w])/g)) {
+        const from = pos + m.index! + m[1].length;
+        const bad = k?.unknownUser(m[2].toLowerCase());
+        decos.push(Decoration.inline(from, from + m[2].length + 1, { class: `ref mention${bad ? ' bad' : ''}`, title: bad ? `GitLab doesn't know @${m[2]}` : '' }));
+      }
+      for (const m of t.matchAll(/(^|[\s(])#(\d+)\b/g)) {
+        const from = pos + m.index! + m[1].length;
+        const it = k?.item(Number(m[2]));
+        decos.push(Decoration.inline(from, from + m[2].length + 1, { class: `ref${it && !it.open && it.kind === 'action' ? ' closed' : ''}${k && !it ? ' bad' : ''}`, title: it ? `${(it as { title?: string }).title ?? ''}${it.open ? '' : ' (closed)'}` : '' }));
+      }
+      return false;
+    });
+    return DecorationSet.create(doc, decos);
+  };
+  return new Plugin<DecorationSet>({
+    key: chipsKey,
+    state: {
+      init: (_c, s) => build(s.doc),
+      apply: (tr, old, _o, s) => (tr.docChanged || tr.getMeta(chipsKey) ? build(s.doc) : old),
+    },
+    props: { decorations: (s) => chipsKey.getState(s) },
+  });
+}
+
+/* ---------- suggestions: / blocks, @ people, # items, due: dates ---------- */
+
+interface Match { kind: '@' | '#' | 'due' | '/'; query: string; from: number; to: number }
+function matchAt(state: EditorState): Match | null {
+  const { selection } = state;
+  if (!selection.empty || selection.$from.parent.type.spec.code) return null;
+  const $p = selection.$from;
+  const before = $p.parent.textBetween(0, $p.parentOffset, undefined, '￼');
+  const to = $p.pos;
+  let m = /(?:^|[\s(])@([\w.-]*)$/.exec(before);
+  if (m) return { kind: '@', query: m[1], from: to - m[1].length - 1, to };
+  m = /(?:^|[\s(])#(\w*)$/.exec(before);
+  if (m) return { kind: '#', query: m[1], from: to - m[1].length - 1, to };
+  m = /(?:^|\s)due:(\S*)$/.exec(before);
+  if (m) return { kind: 'due', query: m[1], from: to - m[1].length - 4, to };
+  m = /^\/([\w ]*)$/.exec(before);
+  if (m && $p.parent.type === S.nodes.paragraph && $p.parent.textContent.trim() === before.trim()) return { kind: '/', query: m[1], from: to - m[1].length - 1, to };
+  return null;
+}
+
+interface Choice { key: string; label: string; detail?: string; group?: string; apply: (view: EditorView, m: Match) => void }
+
+/* ---------- paste ---------- */
+
+/** Drops what Word and other office apps add around the content. */
+const cleanHtml = (html: string) =>
+  html
+    .replace(/<!--\[if[\s\S]*?<!\[endif\]-->/gi, '')
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/<(style|meta|link|xml|o:p)[^>]*>[\s\S]*?<\/\1>/gi, '')
+    .replace(/<\/?o:p>/gi, '');
+
+/** Tab-separated lines (copied from a spreadsheet as text) become a table. */
+function tsvTable(text: string): Node | null {
+  const lines = text.replace(/\r\n?/g, '\n').replace(/\n+$/, '').split('\n');
+  if (lines.length < 2 || !lines.every((l) => l.includes('\t'))) return null;
+  const rows = lines.map((l) => l.split('\t'));
+  const width = Math.max(...rows.map((r) => r.length));
+  return S.nodes.table.create(null, rows.map((r, i) => S.nodes.table_row.create(null, Array.from({ length: width }, (_, c) =>
+    (i ? S.nodes.table_cell : S.nodes.table_header).create(null, S.nodes.paragraph.create(null, r[c]?.trim() ? S.text(r[c].trim()) : null))))));
+}
+
+/* ---------- the editor ---------- */
+
+const RichEditor = forwardRef<RichHandle, Props>(function RichEditor(p, ref) {
+  const host = useRef<HTMLDivElement>(null);
+  const mount = useRef<HTMLDivElement>(null);
+  const view = useRef<EditorView | null>(null);
+  const source = useRef<RichSource | undefined>(undefined);
+  const latest = useRef(p);
+  useLayoutEffect(() => { latest.current = p; });
+  const [, setTick] = useState(0);
+  const [match, setMatch] = useState<Match | null>(null);
+  const [choices, setChoices] = useState<Choice[]>([]);
+  const [active, setActive] = useState(0);
+  const [link, setLink] = useState<{ from: number; to: number; href: string } | null>(null);
+  const suggest = useRef({ match, choices, active });
+  suggest.current = { match, choices, active };
+  const dismissed = useRef<number | null>(null);
+
+  const pick = (c: Choice) => {
+    const v = view.current, m = suggest.current.match;
+    if (!v || !m) return;
+    c.apply(v, m);
+    setMatch(null);
+    v.focus();
+  };
+
+  useEffect(() => {
+    const keys: Record<string, Command> = {
+      'Mod-z': RICH_COMMANDS.undo, 'Mod-Shift-z': RICH_COMMANDS.redo, 'Mod-y': RICH_COMMANDS.redo, Backspace: undoInputRule,
+      'Mod-b': toggleMark(S.marks.strong), 'Mod-i': toggleMark(S.marks.em), 'Mod-e': toggleMark(S.marks.code), 'Mod-Shift-x': toggleMark(S.marks.strike),
+      'Mod-Shift-8': toggleList('ul'), 'Mod-Shift-7': toggleList('ol'), 'Mod-Shift-9': toggleList('task'), 'Mod-Shift-.': toggleQuote,
+      'Mod-k': () => { openLink(); return true; },
+      'Mod-s': () => { latest.current.onSave?.(); return true; },
+      'Mod-Enter': chainCommands(exitBlock, () => { latest.current.onSave?.(); return true; }),
+      'Shift-Enter': chainCommands(exitBlock, (s, d) => { if (d) d(s.tr.replaceSelectionWith(S.nodes.hard_break.create()).scrollIntoView()); return true; }),
+      Enter: chainCommands(newlineInCode, splitListItem(S.nodes.list_item), createParagraphNear, liftEmptyBlock, splitBlock),
+      Tab: chainCommands(tableTab(1), sinkListItem(S.nodes.list_item)),
+      'Shift-Tab': chainCommands(tableTab(-1), liftListItem(S.nodes.list_item)),
+      ...Object.fromEntries([0, 1, 2, 3, 4, 5, 6].map((n) => [`Mod-Alt-${n}`, setHeading(n)])),
+    };
+    const parsed = parseMarkdown(latest.current.initial);
+    source.current = parsed.source;
+    const state = EditorState.create({
+      doc: parsed.doc,
+      plugins: [
+        new Plugin({
+          props: {
+            handleKeyDown: (_v, e) => {
+              const s = suggest.current;
+              if (!s.match || !s.choices.length) return false;
+              if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { setActive((a) => (a + (e.key === 'ArrowDown' ? 1 : -1) + s.choices.length) % s.choices.length); return true; }
+              if (e.key === 'Enter' || e.key === 'Tab') { pick(s.choices[Math.min(s.active, s.choices.length - 1)]); return true; }
+              if (e.key === 'Escape') { dismissed.current = s.match.from; setMatch(null); return true; }
+              return false;
+            },
+          },
+        }),
+        rules,
+        keymap(keys),
+        keymap(baseKeymap),
+        history(),
+        dropCursor(),
+        gapCursor(),
+        tableEditing(),
+        new Plugin({ appendTransaction: (trs, _o, s) => (trs.some((t) => t.docChanged) ? normalizeTables(s) : null) }),
+        chips(() => latest.current.knowledge),
+      ],
+    });
+    const v = new EditorView(mount.current!, {
+      state,
+      nodeViews: { list_item: (n, vw, gp) => new ListItemView(n, vw, gp) },
+      attributes: (s) => ({
+        class: `md rich-ed${s.doc.childCount === 1 && s.doc.firstChild!.type === S.nodes.paragraph && !s.doc.firstChild!.childCount ? ' is-empty' : ''}`,
+        'data-placeholder': latest.current.placeholder,
+        'aria-label': latest.current.label,
+        'aria-multiline': 'true',
+        role: 'textbox',
+        spellcheck: 'true',
+      }),
+      transformPastedHTML: cleanHtml,
+      clipboardTextParser: (text, _ctx, plain) => {
+        const table = tsvTable(text);
+        if (table) return new Slice(Fragment.from(table), 0, 0);
+        if (plain) return Slice.maxOpen(Fragment.from(text.split(/\r?\n/).map((l) => S.nodes.paragraph.create(null, l ? S.text(l) : null))));
+        return Slice.maxOpen(markdownFragment(text));
+      },
+      dispatchTransaction: (tr) => {
+        const vw = view.current!;
+        const next = vw.state.apply(tr);
+        vw.updateState(next);
+        if (tr.docChanged) latest.current.onChange(serializeMarkdown(next.doc, source.current));
+        // Suggestions open while typing, not when the cursor merely moves next to an @ or #.
+        const found = matchAt(next);
+        const open = suggest.current.match;
+        const m = found && (tr.docChanged || (open && open.from === found.from)) ? found : null;
+        if (!m || dismissed.current !== m.from) { dismissed.current = null; setMatch(m); }
+        setTick((t) => t + 1);
+      },
+    });
+    view.current = v;
+    if (latest.current.autoFocus) v.focus();
+    setTick((t) => t + 1);
+    return () => { v.destroy(); view.current = null; };
+    // The view is created once; later prop changes reach it through `latest`.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Suggestions for the current match.
+  useEffect(() => {
+    let stale = false;
+    const m = match;
+    if (!m) { setChoices([]); return; }
+    const q = m.query.toLowerCase();
+    const replace = (text: string) => (vw: EditorView, mm: Match) => vw.dispatch(vw.state.tr.insertText(text, mm.from, mm.to).scrollIntoView());
+    const d = latest.current.data;
+    if (m.kind === '@') {
+      d.people(m.query).then((list) => {
+        if (stale) return;
+        setChoices(list.slice(0, 8).map((u) => ({ key: u.username, label: `@${u.username}`, detail: u.name + (u.hint && u.hint !== 'member' ? ` · ${u.hint}` : ''), apply: replace(`@${u.username} `) })));
+        setActive(0);
+      });
+    } else if (m.kind === '#') {
+      const items = d.items().filter((i) => !q || (/^\d+$/.test(q) ? String(i.iid).startsWith(q) : i.title.toLowerCase().includes(q))).slice(0, 8);
+      setChoices(items.map((i) => ({ key: String(i.iid), label: `#${i.iid}`, detail: `${i.title}${i.open ? '' : ' (closed)'}`, apply: replace(`#${i.iid} `) })));
+      setActive(0);
+    } else if (m.kind === 'due') {
+      setChoices(dueTokens(d.today).filter((t) => t.token.startsWith(q)).map((t) => ({ key: t.token, label: `due:${t.token}`, detail: `${t.label} · ${t.date}`, apply: replace(`due:${t.token} `) })));
+      setActive(0);
+    } else {
+      const list = slashFor(d.mode).filter((s) => RICH_COMMANDS[s.id] && (!q || s.label.toLowerCase().includes(q) || s.id.startsWith(q)));
+      setChoices(list.map((s) => ({
+        key: s.id, label: s.label, detail: s.detail, group: s.group,
+        apply: (vw, mm) => { vw.dispatch(vw.state.tr.delete(mm.from, mm.to)); RICH_COMMANDS[s.id](vw.state, vw.dispatch, vw); },
+      })));
+      setActive(0);
+    }
+    return () => { stale = true; };
+  }, [match?.kind, match?.query, match?.from]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const openLink = () => {
+    const v = view.current;
+    if (!v) return;
+    const { from, to, $from } = v.state.selection;
+    const existing = $from.marks().find((m) => m.type === S.marks.link);
+    if (existing && from === to) {
+      // Remove the link around the cursor.
+      let a = from, b = from;
+      const parent = $from.parent, start = $from.start();
+      parent.forEach((child, offset) => {
+        const s = start + offset, e = s + child.nodeSize;
+        if (s <= from && e >= from && child.marks.some((m) => m.eq(existing))) { a = Math.min(a, s); b = Math.max(b, e); }
+      });
+      setLink({ from: a, to: b, href: existing.attrs.href });
+      return;
+    }
+    setLink({ from, to, href: existing?.attrs.href ?? '' });
+  };
+  const applyLink = (href: string) => {
+    const v = view.current, l = link;
+    setLink(null);
+    if (!v || !l) return;
+    const url = href.trim() && !/^[a-z][\w+.-]*:|^[#/]/i.test(href.trim()) ? `https://${href.trim()}` : href.trim();
+    let tr = v.state.tr.removeMark(l.from, l.to, S.marks.link);
+    if (url) {
+      if (l.from === l.to) { tr = tr.insertText(url, l.from); tr.addMark(l.from, l.from + url.length, S.marks.link.create({ href: url })); }
+      else tr.addMark(l.from, l.to, S.marks.link.create({ href: url }));
+    }
+    v.dispatch(tr);
+    v.focus();
+  };
+
+  useImperativeHandle(ref, () => ({
+    run: (id) => {
+      const v = view.current;
+      if (!v) return false;
+      if (id === 'link') { openLink(); return true; }
+      const c = RICH_COMMANDS[id];
+      if (!c) return false;
+      c(v.state, v.dispatch, v);
+      v.focus();
+      return true;
+    },
+    insertTable: (cols, rows) => { const v = view.current; if (v) { insertTable(cols, rows)(v.state, v.dispatch); v.focus(); } },
+    tableOp: (op) => { const v = view.current; if (!v) return false; const ok = TABLE_OPS[op](v.state, v.dispatch, v); v.focus(); return ok; },
+    codeBlock: (lang) => { const v = view.current; if (v) { codeBlock(lang)(v.state, v.dispatch); v.focus(); } },
+    setText: (text) => {
+      const v = view.current;
+      if (!v) return;
+      const parsed = parseMarkdown(text);
+      source.current = parsed.source;
+      v.updateState(EditorState.create({ doc: parsed.doc, plugins: v.state.plugins }));
+      latest.current.onChange(serializeMarkdown(parsed.doc, parsed.source));
+    },
+    focus: () => view.current?.focus(),
+    refresh: () => { const v = view.current; if (v) v.dispatch(v.state.tr.setMeta(chipsKey, true)); },
+  }));
+
+  // Re-draw chips when what the editor knows changes.
+  useEffect(() => { const v = view.current; if (v) v.dispatch(v.state.tr.setMeta(chipsKey, true)); }, [p.knowledge]);
+
+  /* overlays: suggestions, the table bar, the link box */
+  const v = view.current;
+  const hostBox = host.current?.getBoundingClientRect();
+  const at = (pos: number) => {
+    if (!v || !hostBox || !host.current) return null;
+    try {
+      const c = v.coordsAtPos(pos);
+      return { left: c.left - hostBox.left + host.current.scrollLeft, top: c.bottom - hostBox.top + host.current.scrollTop };
+    } catch { return null; }
+  };
+  let tableBar: { top: number; left: number } | null = null;
+  if (v && hostBox && host.current && isInTable(v.state)) {
+    const $f = v.state.selection.$from;
+    for (let d = $f.depth; d > 0; d--) {
+      if ($f.node(d).type === S.nodes.table) {
+        const dom = v.nodeDOM($f.before(d)) as HTMLElement | null;
+        const box = (dom?.closest?.('.tableWrapper') ?? dom)?.getBoundingClientRect();
+        if (box) tableBar = { top: box.top - hostBox.top + host.current.scrollTop - 35, left: box.left - hostBox.left };
+        break;
+      }
+    }
+  }
+  const pop = match && choices.length ? at(match.from) : null;
+  const linkAt = link ? at(link.from) : null;
+  const op = (o: RichTableOp) => (e: MouseEvent) => { e.preventDefault(); const vw = view.current; if (vw) { TABLE_OPS[o](vw.state, vw.dispatch, vw); vw.focus(); } };
+  const TB = ({ o, label, title }: { o: RichTableOp; label: string; title: string }) => (
+    <button type="button" className="tb" title={title} aria-label={title} data-op={o} onMouseDown={op(o)}>{label}</button>
+  );
+
+  return (
+    <div className="rich-host" ref={host} id={p.id}>
+      <div ref={mount} />
+      {tableBar && (
+        <div className="rich-table-bar" role="toolbar" aria-label="Table" style={{ top: Math.max(0, tableBar.top), left: tableBar.left }}>
+          <TB o="rowAbove" label="↥ Row" title="Insert row above" /><TB o="rowBelow" label="↧ Row" title="Insert row below" />
+          <TB o="colLeft" label="↤ Col" title="Insert column left" /><TB o="colRight" label="↦ Col" title="Insert column right" />
+          <span className="sep" />
+          <TB o="alignLeft" label="⇤" title="Align column left" /><TB o="alignCenter" label="⇔" title="Center column" /><TB o="alignRight" label="⇥" title="Align column right" />
+          <span className="sep" />
+          <TB o="rowUp" label="▲" title="Move row up" /><TB o="rowDown" label="▼" title="Move row down" />
+          <TB o="colBack" label="◀" title="Move column left" /><TB o="colForward" label="▶" title="Move column right" />
+          <TB o="sortAsc" label="A→Z" title="Sort rows by this column" /><TB o="sortDesc" label="Z→A" title="Sort rows by this column, descending" />
+          <span className="sep" />
+          <TB o="delRow" label="✕ Row" title="Delete row" /><TB o="delCol" label="✕ Col" title="Delete column" /><TB o="delTable" label="✕ Table" title="Delete table" />
+        </div>
+      )}
+      {pop && (
+        <div className="rich-suggest" role="listbox" aria-label="Suggestions" style={{ top: pop.top + 4, left: pop.left }}>
+          {choices.map((c, i) => (
+            <div key={c.key} role="option" aria-selected={i === active} className={i === active ? 'on' : ''} onMouseDown={(e) => { e.preventDefault(); pick(c); }} onMouseEnter={() => setActive(i)}>
+              <span className="lbl">{c.label}</span>{c.detail && <span className="det">{c.detail}</span>}
+            </div>
+          ))}
+        </div>
+      )}
+      {link && linkAt && (
+        <form className="rich-link" style={{ top: linkAt.top + 4, left: linkAt.left }} onSubmit={(e) => { e.preventDefault(); applyLink(new FormData(e.currentTarget).get('href') as string); }}>
+          <input name="href" autoFocus defaultValue={link.href} placeholder="Paste or type a link" aria-label="Link address" onKeyDown={(e) => { if (e.key === 'Escape') { setLink(null); view.current?.focus(); } }} />
+          <button type="submit" className="primary xs">Apply</button>
+          {link.href && <button type="button" className="ghost xs" onClick={() => applyLink('')}>Remove</button>}
+        </form>
+      )}
+    </div>
+  );
+});
+
+export default RichEditor;

@@ -1,5 +1,5 @@
 /* An item, full screen: title and properties, the description in the full editor, activity with a comment composer, and a rail. */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import type { GlNote } from '../lib/gitlab';
 import { getMarker, isTrackable, meetingUpdates, UPDATE_LABEL, updateProblem, type Item } from '../lib/model';
 import { parseMeeting } from '../lib/parser';
@@ -10,13 +10,17 @@ import { MarkdownEditor, type EditorHandle } from '../editor/MarkdownEditor';
 import { checkMarkdown } from '../editor/checks';
 import { mdRender } from '../editor/markdown';
 import { drafts } from '../editor/drafts';
-import { Banner, DiffView, FormatTools, MarkdownView, MOD, Popover, Segmented, timeOf, toggleTaskInView, ToolButton, useSaveShortcut, type BannerState } from '../editor/parts';
+import { Banner, DiffView, editorPrefs, FormatTools, MarkdownView, MOD, Popover, Segmented, timeOf, toggleTaskInView, ToolButton, useEditorPrefs, useSaveShortcut, type BannerState } from '../editor/parts';
+import type { RichHandle } from '../editor/rich/RichEditor';
 import { mentionsIn, useEditorData, useUnknownUsers } from './editorData';
 import { CampaignLink, TopicsProp } from './Topics';
 import { useApp, type FullFocus } from './ctx';
 import { ItemList } from './ItemRow';
 import { Avatar, Due, KindTag } from './ui';
 import { humanDue } from '../lib/dates';
+
+/** The rich text editor (ProseMirror) is loaded the first time someone switches to it. */
+const RichEditor = lazy(() => import('../editor/rich/RichEditor'));
 
 const ago = (iso: string, today: string) => {
   const n = daysBetween(iso.slice(0, 10), today);
@@ -359,9 +363,18 @@ function DescriptionCard({ item, startEditing }: { item: Item; startEditing: boo
   const [saving, setSaving] = useState(false);
   const [draftAt, setDraftAt] = useState<number | undefined>(drafts.get(dk)?.at);
   const editor = useRef<EditorHandle>(null);
+  const richEditor = useRef<RichHandle>(null);
+  const rich = useEditorPrefs().rich;
   const unknown = useUnknownUsers(editing ? mentionsIn(text) : []);
-  const { completions, knowledge, byIid } = useEditorData('description', { unknown });
+  const { completions, knowledge, byIid, richData } = useEditorData('description', { unknown });
   const dirty = editing && text !== base;
+  // Back in Markdown: the Markdown editor takes the text the rich text editor wrote.
+  useEffect(() => {
+    if (rich || !editing) return;
+    const view = editor.current?.view();
+    if (view && view.state.doc.toString() !== text) editor.current?.setText(text);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rich, editing]);
 
   useEffect(() => {
     if (!editing) return;
@@ -423,6 +436,7 @@ function DescriptionCard({ item, startEditing }: { item: Item; startEditing: boo
                 setBase(remoteSplit.text);
                 setText(remoteSplit.text);
                 editor.current?.setText(remoteSplit.text);
+                richEditor.current?.setText(remoteSplit.text);
                 setTheirs(null);
                 setBanner({ tone: 'info', text: 'Their version is loaded. Your text is kept as a draft in this browser.' });
               },
@@ -485,11 +499,17 @@ function DescriptionCard({ item, startEditing }: { item: Item; startEditing: boo
   }
 
   const checks = checkMarkdown(text);
+  const view = rich && mode === 'preview' ? 'write' : mode;
+  const modeSwitch = (
+    <span id="desc-mode" className="rich-switch" title="Edit the formatted text, or the Markdown GitLab stores. Arch remembers your choice in this browser.">
+      <Segmented value={rich ? 'rich' : 'md'} onChange={(m) => editorPrefs.set({ rich: m === 'rich' })} label="Editing mode" options={[['md', 'Markdown'], ['rich', 'Rich text']]} />
+    </span>
+  );
   return (
     <div className="ed-card tall" id="desc-card">
       <div className="ed-card-h">
         <h4>{item.kind === 'meeting' ? 'Notes' : 'Description'}</h4>
-        <Segmented value={mode} onChange={setMode} label="View" options={[['write', 'Write'], ['preview', 'Preview'], ['changes', 'Changes']]} />
+        <Segmented value={view} onChange={setMode} label="View" options={rich ? [['write', 'Write'], ['changes', 'Changes']] : [['write', 'Write'], ['preview', 'Preview'], ['changes', 'Changes']]} />
         <span className="acts">
           <span className={`ed-status-txt${dirty ? ' dirty' : ''}`} id="desc-status">
             {saving ? 'Saving…' : dirty ? `Unsaved changes${draftAt ? ` · draft kept ${timeOf(draftAt)}` : ''}` : 'No changes'}
@@ -501,8 +521,31 @@ function DescriptionCard({ item, startEditing }: { item: Item; startEditing: boo
         </span>
       </div>
       <Banner b={banner} />
-      {mode === 'write' && <FormatTools editor={editor} compact right={checks.length ? <span className="muted small" title={checks.map((c) => `Line ${c.line + 1}: ${c.message}`).join('\n')}>{checks.length} check{checks.length === 1 ? '' : 's'}</span> : null} />}
-      <div style={{ display: mode === 'write' ? 'contents' : 'none' }}>
+      {view === 'write' && (
+        <FormatTools
+          editor={editor}
+          rich={rich ? richEditor : null}
+          compact
+          right={<>{checks.length ? <span className="muted small" title={checks.map((c) => `Line ${c.line + 1}: ${c.message}`).join('\n')}>{checks.length} check{checks.length === 1 ? '' : 's'}</span> : null}{modeSwitch}</>}
+        />
+      )}
+      {view === 'write' && rich && (
+        <Suspense fallback={<div className="rich-host"><p className="muted">Loading rich text…</p></div>}>
+          <RichEditor
+            ref={richEditor}
+            id="desc-rich"
+            initial={text}
+            onChange={setText}
+            data={richData}
+            knowledge={knowledge}
+            placeholder="Describe the item. Type / for blocks, # to link an item, @ to mention someone."
+            label="Description in rich text"
+            autoFocus
+            onSave={() => latest.current.save()}
+          />
+        </Suspense>
+      )}
+      <div style={{ display: view === 'write' && !rich ? 'contents' : 'none' }}>
         <MarkdownEditor
           ref={editor}
           id="desc-editor"
@@ -517,12 +560,12 @@ function DescriptionCard({ item, startEditing }: { item: Item; startEditing: boo
           hooks={{ save: () => latest.current.save(), togglePreview: () => setMode((m) => (m === 'preview' ? 'write' : 'preview')), checks: () => checks }}
         />
       </div>
-      {mode === 'preview' && (
+      {view === 'preview' && (
         <div className="ed-card-prev">
           <MarkdownView html={mdRender(text, { tasks: true, item: (i) => byIid.get(i) }).html} onTask={(line) => toggleTaskInView(editor.current?.view(), line)} onRef={(i) => openFull(i)} />
         </div>
       )}
-      {mode === 'changes' && (
+      {view === 'changes' && (
         theirs !== null ? (
           <DiffView base={theirs} current={text} title="Their version in GitLab → yours" />
         ) : (

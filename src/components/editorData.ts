@@ -64,22 +64,28 @@ export function useEditorData(mode: EditorMode, opts: { first?: string[]; unknow
   const itemsRef = useRef(items);
   itemsRef.current = items;
   const byIid = useMemo(() => new Map(items.map((i) => [i.iid, i])), [items]);
+  const itemRefs = useMemo(
+    () => () => [...itemsRef.current].sort((a, b) => Number(b.open) - Number(a.open) || b.iid - a.iid).map((i) => ({ iid: i.iid, title: i.title, kind: i.kind, open: i.open })),
+    [],
+  );
+  /** What the rich text editor needs for its suggestions. */
+  const richData = useMemo(() => ({ mode, today, people, items: itemRefs }), [mode, today, people, itemRefs]);
   const completions = useMemo(
     () =>
       archCompletions({
         mode,
         today,
         people,
-        items: () => [...itemsRef.current].sort((a, b) => Number(b.open) - Number(a.open) || b.iid - a.iid).map((i) => ({ iid: i.iid, title: i.title, kind: i.kind, open: i.open })),
+        items: itemRefs,
         mergeRequests: opts.mergeRequests,
         standards: () => (catalog.catalog?.entries ?? []).map((e) => ({ title: e.doc.meta.title, version: e.doc.meta.version, url: e.wikiUrl })),
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [mode, today, people, catalog.catalog],
+    [mode, today, people, itemRefs, catalog.catalog],
   );
   const knowledge = useMemo<ArchKnowledge>(
     () => ({ today, keywords: Boolean(opts.keywords), unknownUser: (u) => opts.unknown.has(u), item: (iid) => byIid.get(iid) }),
     [today, opts.keywords, opts.unknown, byIid],
   );
-  return { completions, knowledge, byIid };
+  return { completions, knowledge, byIid, richData };
 }
