@@ -472,7 +472,7 @@ function QuickAdd() {
       return;
     }
     if (!parsed) return;
-    const it = await run('Added', () => svc.createItem(parsed));
+    const it = await run('Added', () => svc.createItem(parsed, undefined, undefined, (w) => toast(w, 'err')));
     if (it) {
       upsert(it);
       setText('');

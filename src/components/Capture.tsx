@@ -184,6 +184,7 @@ export function Capture() {
     if (!res) return;
     toast(`Meeting saved: ${res.created.length} new, ${res.updated.length} updated`);
     if (res.errors.length) toast(`Saved, but ${res.errors.length} item(s) failed: ${res.errors.join('; ')}`, 'err');
+    for (const w of res.warnings) toast(w, 'err');
     dropCaptureDraft();
     await reload();
     go('meetings');

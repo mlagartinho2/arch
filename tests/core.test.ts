@@ -146,6 +146,19 @@ describe('service against fake GitLab', () => {
     expect(r.errors[0]).toMatch(/@nobody not found/);
   });
 
+  it("keeps an owner who isn't a project member: assigned to you, named in the description, with a warning", async () => {
+    const { svc, fake } = await setup();
+    fake.db.outsiders = [{ id: 99, username: 'dominic', name: 'Dominic' }];
+    const drafts = parseNotes('- ACTION @dominic: check the logs due:fri', opts);
+    const r = await svc.captureMeeting({ title: 'M', date: today, attendees: '', notes: '' }, drafts);
+    expect(r.errors).toEqual([]);
+    expect(r.created[0].assignee?.username).toBe('marco');
+    expect(r.created[0].description).toContain('**Owner:** @dominic (not a member of this project');
+    expect(r.warnings).toEqual(['Check the logs: @dominic is not a member of architecture/follow-ups, so GitLab can\'t assign it to them; assigned to you instead']);
+    // Reassigning to them says why instead of leaving the item without an owner.
+    await expect(svc.assign(r.created[0], 'dominic')).rejects.toThrow(/not a member of architecture\/follow-ups/);
+  });
+
   it('nudges the assignee and pushes the follow-up date', async () => {
     const { svc, fake } = await setup();
     const it0 = (await svc.loadItems()).find((i) => i.assignee?.username === 'jonas.weber')!;

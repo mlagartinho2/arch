@@ -175,14 +175,44 @@ export class Service {
     return [...map.values()];
   }
 
-  private async assigneeIds(username?: string): Promise<number[]> {
-    if (!username) return [this.me.id];
-    const u = await this.gl.userByUsername(username);
-    if (!u) throw new Error(`GitLab user @${username} not found`);
-    return [u.id];
+  /**
+   * A GitLab user and whether they can be assigned here. GitLab silently drops an assignee who isn't a member of
+   * the project, so check first rather than create an issue that has lost its owner.
+   */
+  private async assignable(username: string): Promise<{ user: GlUser; member: boolean }> {
+    const user = await this.gl.userByUsername(username);
+    if (!user) throw new Error(`GitLab user @${username} not found`);
+    const members = await this.gl.projectMembers(this.project.id, user.username);
+    return { user, member: members.some((m) => m.id === user.id) };
   }
 
-  async createItem(d: Draft, meetingIid?: number, topics?: TopicChoice): Promise<Item> {
+  private notMember(username: string) {
+    return `@${username} is not a member of ${this.project.path_with_namespace}, so GitLab can't assign it to them`;
+  }
+
+  private async assigneeIds(username?: string): Promise<number[]> {
+    if (!username) return [this.me.id];
+    const { user, member } = await this.assignable(username);
+    if (!member) throw new Error(this.notMember(user.username));
+    return [user.id];
+  }
+
+  /**
+   * The owner of a new action. Someone who isn't a member of the project gets it assigned to you instead, with their
+   * name kept in the description and a warning, so the item is neither lost nor silently unassigned.
+   */
+  private async ownerOf(d: Draft, warn?: (msg: string) => void): Promise<{ ids: number[]; note: string }> {
+    if (!d.assignee) return { ids: [this.me.id], note: '' };
+    const { user, member } = await this.assignable(d.assignee);
+    if (member) return { ids: [user.id], note: '' };
+    warn?.(`${d.title}: ${this.notMember(user.username)}; assigned to you instead`);
+    return {
+      ids: [this.me.id],
+      note: `**Owner:** @${user.username} (not a member of this project, so it's assigned to @${this.me.username} until they are added)\n\n`,
+    };
+  }
+
+  async createItem(d: Draft, meetingIid?: number, topics?: TopicChoice, warn?: (msg: string) => void): Promise<Item> {
     const pid = this.project.id;
     const from = meetingIid ? `From meeting #${meetingIid}\n\n` : '';
     let description: string;
@@ -195,16 +225,18 @@ export class Service {
       // A standard to write: an action whose owner drafts it (Standards → New standard, pre-filled from this item).
       labels = LABELS.action;
       title = `Write standard: ${d.title}`;
-      description = setMarker(`${from}${d.details || ''}`.trim(), 'newstandard', encodeURIComponent(d.title));
-      assignee_ids = await this.assigneeIds(d.assignee);
+      const owner = await this.ownerOf(d, warn);
+      description = setMarker(`${from}${owner.note}${d.details || ''}`.trim(), 'newstandard', encodeURIComponent(d.title));
+      assignee_ids = owner.ids;
     } else if (d.type === 'decision') {
       labels = LABELS.decision;
       description = `${from}${d.details || ''}`.trim();
       due_date = null;
     } else {
       labels = LABELS.action;
-      description = `${from}${d.details || ''}`.trim();
-      assignee_ids = await this.assigneeIds(d.assignee);
+      const owner = await this.ownerOf(d, warn);
+      description = `${from}${owner.note}${d.details || ''}`.trim();
+      assignee_ids = owner.ids;
     }
     if (meetingIid) description = setMarker(description, 'meeting', String(meetingIid));
     if (topics?.lead || topics?.related.length) labels = [labels, ...topicLabels(topics.lead, topics.related)].join(',');
@@ -285,10 +317,11 @@ export class Service {
     const created: Item[] = [];
     const updated: { iid: number; title: string; summary: string }[] = [];
     const errors: string[] = [];
+    const warnings: string[] = [];
     for (const [i, d] of drafts.entries()) {
       onProgress?.(`Creating ${d.type} ${i + 1}/${drafts.length}…`);
       try {
-        created.push(await this.createItem(d, meeting.iid, topics));
+        created.push(await this.createItem(d, meeting.iid, topics, (w) => warnings.push(w)));
       } catch (e) {
         errors.push(`${d.title}: ${(e as Error).message}`);
       }
@@ -316,7 +349,7 @@ export class Service {
       description: `${meeting.description}\n${outcomes}\n`,
       state_event: 'close',
     });
-    return { meetingIid: meeting.iid, created, updated, errors };
+    return { meetingIid: meeting.iid, created, updated, errors, warnings };
   }
 
   /** Post a prepared agenda as a comment on a meeting issue (usually the previous session). */
@@ -531,15 +564,17 @@ export class Service {
           : team.group
             ? (await this.gl.groupProjects(team.group).catch(() => [])).map((p) => p.path_with_namespace.split('/').pop()!)
             : [];
-        const assignee = contact ? await this.gl.userByUsername(contact) : null;
-        if (contact && !assignee) errors.push(`${team.name}: @${contact} is not a GitLab user; the issue is unassigned`);
+        const found = contact ? await this.assignable(contact).catch(() => null) : null;
+        const assignee = found?.member ? found.user : null;
+        if (contact && !found) errors.push(`${team.name}: @${contact} is not a GitLab user; the issue is unassigned`);
+        else if (found && !found.member) errors.push(`${team.name}: ${this.notMember(found.user.username)}; the issue is unassigned`);
         const issue = await this.gl.createIssue(pid, {
           title: `${team.name}: ${c.title}`,
           description: teamIssueDescription({
             campaignIid: parent.iid,
             text: c.text,
             team: team.name,
-            contact: assignee ? contact : undefined,
+            contact: found ? contact : undefined,
             due: c.due,
             components,
             link: c.link,
@@ -560,7 +595,19 @@ export class Service {
     const list = issues.map((i) => `- #${i.iid} ${i.campaign?.team}${i.assignee ? ` → @${i.assignee.username}` : ''}`).join('\n');
     const updated = await this.gl.updateIssue(pid, parent.iid, { description: `${(parent.description ?? "").trimEnd()}\n\n### Teams\n\n${list}\n` });
     if (c.meetingIid) await this.gl.linkIssues(pid, c.meetingIid, pid, parent.iid).catch(() => undefined);
-    return { campaign: toItem(updated)!, issues, errors };
+    const campaign = toItem(updated)!;
+    // An update campaign follows the code from the start: teams whose components already meet the target are closed
+    // now, from the last reading, rather than at the next one (which can be up to 12 hours away).
+    let synced = { closed: 0, reopened: 0 };
+    const scan = c.check ? this.loadComponentsCache() : null;
+    if (scan) {
+      onProgress?.('Checking the teams against the code…');
+      synced = await this.syncUpdateCampaigns([campaign, ...issues], scan, todayIso()).catch((e) => {
+        errors.push(`Couldn't check the teams against the code: ${(e as Error).message}`);
+        return synced;
+      });
+    }
+    return { campaign, issues, errors, closed: synced.closed };
   }
 
   /** A team's campaign issue: done. */

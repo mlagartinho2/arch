@@ -175,7 +175,7 @@ Give a topic a `baseline` and its page shows the Java, Spring Boot and Tomcat ve
       tomcat: { minimum: "10.1", latest: "11.0" }
 ```
 
-Filter the grid, select components and **Start campaign**: each team gets an issue listing its components. Arch reads the build files again when you open the page (if the last reading is older than 12 hours) or click **Read again**, closes a team's issue when all its components meet the target, and reopens it while one doesn't. The campaign's lead can approve an exception until a date.
+Filter the grid, select components and **Start campaign**: each team gets an issue listing its components, and teams that already meet the target are closed straight away. Arch reads the build files again when you open the page (if the last reading is older than 12 hours) or click **Read again**, closes a team's issue when all its components meet the target, and reopens it while one doesn't. The campaign's lead can approve an exception until a date.
 
 ## Views
 
