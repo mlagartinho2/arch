@@ -17,8 +17,10 @@ import { Decoration, DecorationSet, EditorView, type NodeView } from 'prosemirro
 import { isInTable, tableEditing } from 'prosemirror-tables';
 import { dueTokens, slashFor, type EditorMode, type ItemRef, type Person } from '../completions';
 import { renderDiagrams } from '../diagrams';
+import { editDrawio, isDrawioLink } from '../drawio';
+import { uploadHost, uploadRef, uploadUrl } from '../uploads';
 import { DIAGRAMS, diagramKind } from '../mermaid';
-import { CODE_LANGS } from '../parts';
+import { alertInline, CODE_LANGS } from '../parts';
 import type { ArchKnowledge } from '../setup';
 import { CALLOUTS, codeBlock, exitBlock, exitBox, insertSection, insertTable, liftListItem, normalizeTables, RICH_COMMANDS, setHeading, sinkListItem, summaryEnter, TABLE_OPS, tableTab, toggleList, toggleQuote, type RichTableOp } from './commands';
 import { markdownFragment, parseMarkdown, serializeMarkdown, type RichSource } from './markdown';
@@ -60,6 +62,8 @@ export interface RichHandle {
   focus: () => void;
   /** Re-draws the @ and # chips after what the editor knows (people, items) changed. */
   refresh: () => void;
+  /** Edits the draw.io drawing that is selected, or draws a new one at the cursor. */
+  drawio: () => Promise<void>;
 }
 
 export interface RichData {
@@ -128,6 +132,57 @@ class ListItemView implements NodeView {
 /* ---------- callouts: a menu to change the kind ---------- */
 
 const CALLOUT_LABEL: Record<string, string> = { note: 'ⓘ Note', tip: '✦ Tip', important: '❖ Important', warning: '⚠ Warning', caution: '⛔ Caution' };
+
+/* ---------- images: uploads shown with the token; draw.io drawings get an Edit button ---------- */
+
+/** Opens a draw.io drawing in the editor and puts the saved one in place of the old image. */
+async function editDrawioImage(view: EditorView, src: string, absolute: boolean, pos?: number) {
+  const url = await editDrawio({ src, absolute });
+  if (!url || view.isDestroyed) return;
+  let at = pos !== undefined && view.state.doc.nodeAt(pos)?.attrs.src === src ? pos : undefined;
+  if (at === undefined) view.state.doc.descendants((n, p) => { if (at === undefined && n.type === S.nodes.image && n.attrs.src === src) at = p; return at === undefined; });
+  if (at === undefined) return;
+  const node = view.state.doc.nodeAt(at)!;
+  view.dispatch(view.state.tr.setNodeMarkup(at, undefined, { ...node.attrs, src: url }));
+}
+
+class ImageView implements NodeView {
+  dom: HTMLElement;
+  private img: HTMLImageElement;
+  constructor(private node: Node, view: EditorView, getPos: () => number | undefined, absolute: () => boolean) {
+    this.dom = document.createElement('span');
+    this.dom.className = 'rich-img';
+    this.img = document.createElement('img');
+    this.img.alt = node.attrs.alt;
+    if (node.attrs.title) this.img.title = node.attrs.title;
+    this.dom.append(this.img);
+    const src: string = node.attrs.src;
+    const ref = uploadRef(src, uploadHost()?.baseUrl);
+    if (ref) {
+      this.img.className = 'upload';
+      uploadUrl(ref).then((u) => { this.img.src = u; }, (e: Error) => { this.img.dataset.state = 'error'; this.img.title = `Can't show ${ref.name}: ${e.message}`; });
+    } else if (/^(https?:|data:image\/)/i.test(src)) this.img.src = src;
+    if (isDrawioLink(src)) {
+      this.img.classList.add('drawio');
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'ghost xs rich-drawio-edit';
+      b.contentEditable = 'false';
+      b.textContent = '✎ Edit in draw.io';
+      b.addEventListener('mousedown', (e) => e.preventDefault());
+      b.addEventListener('click', () => { editDrawioImage(view, src, absolute(), getPos()).catch((e: Error) => alertInline(e.message, 6000)); });
+      this.img.addEventListener('dblclick', () => b.click());
+      this.dom.append(b);
+    }
+  }
+  update(node: Node) {
+    return node.type === this.node.type && node.attrs.src === this.node.attrs.src && node.attrs.alt === this.node.attrs.alt;
+  }
+  selectNode() { this.dom.classList.add('ProseMirror-selectednode'); }
+  deselectNode() { this.dom.classList.remove('ProseMirror-selectednode'); }
+  stopEvent(e: Event) { return (e.target as HTMLElement).closest?.('button') != null; }
+  ignoreMutation() { return true; }
+}
 
 class CalloutView implements NodeView {
   dom: HTMLElement;
@@ -593,6 +648,7 @@ const RichEditor = forwardRef<RichHandle, Props>(function RichEditor(p, ref) {
         list_item: (n, vw, gp) => new ListItemView(n, vw, gp),
         callout: (n, vw, gp) => new CalloutView(n, vw, gp),
         code_block: (n, vw, gp, decos) => new CodeBlockView(n, vw, gp, decos),
+        image: (n, vw, gp) => new ImageView(n, vw, gp, () => latest.current.data.mode === 'standard'),
       },
       handleClick: (vw, pos, e) => {
         // Ctrl/⌘+click opens a link.
@@ -726,6 +782,23 @@ const RichEditor = forwardRef<RichHandle, Props>(function RichEditor(p, ref) {
     },
     focus: () => view.current?.focus(),
     refresh: () => { const v = view.current; if (v) v.dispatch(v.state.tr.setMeta(chipsKey, true)); },
+    drawio: async () => {
+      const v = view.current;
+      if (!v) return;
+      const absolute = latest.current.data.mode === 'standard';
+      const sel = v.state.selection as { node?: Node; from: number };
+      if (sel.node?.type === S.nodes.image && isDrawioLink(sel.node.attrs.src)) return editDrawioImage(v, sel.node.attrs.src, absolute, sel.from);
+      const url = await editDrawio({ absolute });
+      if (!url || v.isDestroyed) return;
+      const img = S.nodes.image.create({ src: url, alt: 'diagram' });
+      const { $from } = v.state.selection;
+      // A drawing gets a paragraph of its own, like GitLab's.
+      const tr = $from.parent.isTextblock && $from.parent.type === S.nodes.paragraph && !$from.parent.content.size
+        ? v.state.tr.replaceSelectionWith(img)
+        : v.state.tr.replaceSelectionWith(S.nodes.paragraph.create(null, img));
+      v.dispatch(tr.scrollIntoView());
+      v.focus();
+    },
   }));
 
   // Re-draw chips when what the editor knows changes.

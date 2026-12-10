@@ -8,6 +8,8 @@
  * markers) are dropped.
  */
 
+import { isDrawio, uploadRef } from './uploads';
+
 export interface RenderContext {
   /** Make task checkboxes clickable. */
   tasks?: boolean;
@@ -90,6 +92,12 @@ export function mdRender(src: string, ctx: RenderContext = {}): Rendered {
     return `<span class="lnk" title="${esc(title || href)}">${inner}</span>`;
   }
   function image(alt: string, src: string, title?: string): string {
+    // Project uploads are downloaded with the token (uploads.ts): private projects don't serve them to other sites.
+    const up = uploadRef(src) ?? (/^https:\/\/[^/]+\/.*\/uploads\/[0-9a-zA-Z]{8,64}\/[^/?#\s]+$/i.test(src) ? uploadRef(src, src.replace(/^(https:\/\/[^/]+).*$/i, '$1')) : null);
+    if (up) {
+      const cls = isDrawio(up.name) ? 'upload drawio' : 'upload';
+      return `<img data-upload="${esc(src)}" class="${cls}" alt="${esc(alt)}"${title ? ` title="${esc(title)}"` : ''}>`;
+    }
     return /^(https?:|data:image\/)/i.test(src)
       ? `<img src="${esc(src)}" alt="${esc(alt)}"${title ? ` title="${esc(title)}"` : ''} loading="lazy">`
       : `<span class="faint">[image: ${esc(alt || src)}]</span>`;

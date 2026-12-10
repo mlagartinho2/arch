@@ -209,6 +209,7 @@ export function StandardEditor({
       <FormatTools
         editor={editor}
         rich={rich ? richEditor : null}
+        absoluteLinks
         extraInsert={[
           { id: 'must', label: 'MUST rule', hint: 'Teams **MUST** …', icon: '!' },
           { id: 'should', label: 'SHOULD rule', hint: 'Teams **SHOULD** …', icon: '?' },

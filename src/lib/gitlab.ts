@@ -316,4 +316,35 @@ export class GitLab {
   webUrl(path: string) {
     return `${this.baseUrl}/${path.replace(/^\/+/, '')}`;
   }
+
+  // ---------- project uploads (images, draw.io diagrams) ----------
+
+  /** Uploads a file to a project; the result's `url` (`/uploads/<secret>/<name>`) goes into Markdown. */
+  async uploadFile(project: string | number, file: Blob, filename: string): Promise<GlUpload> {
+    const form = new FormData();
+    form.append('file', file, filename);
+    const path = `/projects/${GitLab.pid(project)}/uploads`;
+    const res = await this.fetchFn(`${this.baseUrl}/api/v4${path}`, {
+      method: 'POST',
+      headers: { 'PRIVATE-TOKEN': this.token },
+      body: form,
+    });
+    if (!res.ok) throw new GitLabError(res.status, `POST ${path}: ${res.status} ${res.statusText}`);
+    return (await res.json()) as GlUpload;
+  }
+
+  /** Downloads a project upload with the token (works for private projects; GitLab 17.4 or later). */
+  async uploadedFile(project: string | number, secret: string, filename: string): Promise<Blob> {
+    const path = `/projects/${GitLab.pid(project)}/uploads/${encodeURIComponent(secret)}/${encodeURIComponent(filename)}`;
+    const res = await this.fetchFn(`${this.baseUrl}/api/v4${path}`, { headers: { 'PRIVATE-TOKEN': this.token } });
+    if (!res.ok) throw new GitLabError(res.status, `GET ${path}: ${res.status} ${res.statusText}`);
+    return res.blob();
+  }
+}
+
+export interface GlUpload {
+  alt: string;
+  url: string;
+  full_path?: string;
+  markdown: string;
 }

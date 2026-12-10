@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { GitLab } from '../lib/gitlab';
 import { findProject } from '../lib/service';
 import type { TopicsConfig } from '../lib/topics';
-import { DEFAULT_CATEGORIES, demoSettings, loadRealSettings, wikiTarget, type Category, type Crew, type Settings } from '../lib/settings';
+import { DEFAULT_CATEGORIES, DEFAULT_DRAWIO_URL, demoSettings, loadRealSettings, wikiTarget, type Category, type Crew, type Settings } from '../lib/settings';
 import { slug } from '../lib/standards';
 import { resetDemo } from '../lib/demo';
 
@@ -190,6 +190,15 @@ export function SettingsView({ settings, onSave, topics }: { settings: Settings;
       <label className="narrow">
         Weekly digest issue <span className="muted">(its number; the digest is posted there as a comment. Empty = copy only)</span>
         <input id="set-digest-issue" inputMode="numeric" placeholder="e.g. 42" value={s.digestIssue} onChange={set('digestIssue')} />
+      </label>
+      <h3>Drawings</h3>
+      <label>
+        draw.io (diagrams.net) editor{' '}
+        <span className="muted">
+          — opened by + Insert ▸ draw.io diagram. Use your company’s own diagrams.net if it has one (GitLab admins set the same address for its integration). Empty ={' '}
+          {DEFAULT_DRAWIO_URL}
+        </span>
+        <input id="set-drawio-url" placeholder={DEFAULT_DRAWIO_URL} value={s.drawioUrl ?? ''} onChange={set('drawioUrl')} />
       </label>
       {test && <div className={test.ok ? 'banner ok' : 'banner err'}>{test.msg}</div>}
       <div className="settings-actions">
