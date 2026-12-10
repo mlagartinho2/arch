@@ -2,6 +2,8 @@ import { expect, pick, test, toast } from './fixtures';
 
 test.describe('quick add, one-line editor', () => {
   test('/ focuses it; @ suggests people; Enter adds the action', async ({ page, demo }) => {
+    // Quick add's editor mounts a moment after the list: wait for it, or "/" has nothing to focus yet.
+    await expect(page.locator('#quickadd .cm-content')).toBeVisible();
     await page.keyboard.press('/');
     await expect(page.locator('#quickadd .cm-content')).toBeFocused();
     await page.keyboard.type('ACTION @luk');

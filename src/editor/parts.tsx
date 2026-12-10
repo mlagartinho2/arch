@@ -2,10 +2,12 @@
 import { forwardRef, lazy, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode, type RefObject } from 'react';
 import { closeSearchPanel, openSearchPanel, searchPanelOpen } from '@codemirror/search';
 import type { EditorView } from '@codemirror/view';
-import { codeBlock, COMMANDS, insertTable, tableOp, type CommandId } from './commands';
+import { codeBlock, COMMANDS, insertSnippet, insertTable, tableOp, type CommandId } from './commands';
 import { collapseDiff, diffStats, lineDiff } from './diff';
 import { findAnchor, type Heading } from './markdown';
 import { renderDiagrams } from './diagrams';
+import { renderUploads } from './uploads';
+import { editDrawio, isDrawioLink } from './drawio';
 import { DIAGRAMS } from './mermaid';
 import type { Check } from './checks';
 import type { EditorHandle } from './MarkdownEditor';
@@ -181,7 +183,7 @@ export const CODE_LANGS = ['plaintext', 'bash', 'json', 'yaml', 'typescript', 'j
  * after the formatting ones; `right` goes at the end of the bar.
  */
 export function FormatTools({
-  editor, compact, extra, right, extraInsert, rich,
+  editor, compact, extra, right, extraInsert, rich, absoluteLinks,
 }: {
   editor: RefObject<EditorHandle>;
   compact?: boolean;
@@ -190,6 +192,8 @@ export function FormatTools({
   extra?: (menu: { open: string | null; setOpen: (k: string | null) => void }) => ReactNode;
   right?: ReactNode;
   extraInsert?: { id: CommandId; label: string; hint: string; icon: string }[];
+  /** Uploads are linked by their full web address (text that is not an issue, such as a standard's file). */
+  absoluteLinks?: boolean;
 }) {
   const [open, setOpen] = useState<string | null>(null);
   const v = () => editor.current?.view() ?? null;
@@ -197,6 +201,10 @@ export function FormatTools({
   const cmd = (id: CommandId) => {
     if (rich) { if (!r()?.run(id)) alertInline('Not available in rich text. Switch to Markdown for this.'); return; }
     const view = v(); if (view) { COMMANDS[id](view); view.focus(); }
+  };
+  const drawio = () => {
+    const done = rich ? r()?.drawio() : drawioMarkdown(v(), absoluteLinks);
+    done?.catch((e: Error) => alertInline(e.message, 6000));
   };
   const tb = (id: CommandId, label: ReactNode, title: string) => <ToolButton key={id} label={label} title={title} onClick={() => cmd(id)} />;
   const heading: MenuDef = {
@@ -232,6 +240,8 @@ export function FormatTools({
         {[...(extraInsert ?? []), ...INSERT].map((s) => <PopItem key={s.id} icon={s.icon} label={s.label} hint={s.hint} onPick={() => { close(); cmd(s.id); }} />)}
         <div className="hd">Diagrams (Mermaid)</div>
         {DIAGRAMS.map((s) => <PopItem key={s.id} icon={s.icon} label={s.label} hint={s.hint} onPick={() => { close(); cmd(s.id); }} />)}
+        <div className="hd">Drawing</div>
+        <PopItem icon="✏" label="draw.io diagram" hint="Draw in diagrams.net; saved as an image" onPick={() => { close(); drawio(); }} />
       </>
     ),
   };
@@ -266,12 +276,38 @@ export function FormatTools({
   );
 }
 
-function alertInline(msg: string) {
+/**
+ * + Insert ▸ draw.io diagram in Markdown: edits the drawing linked on the cursor's line, or draws a new one
+ * and puts `![diagram](link)` on a line of its own.
+ */
+async function drawioMarkdown(view: EditorView | null, absolute?: boolean) {
+  if (!view) return;
+  const line = view.state.doc.lineAt(view.state.selection.main.head);
+  const img = [...line.text.matchAll(/!\[[^\]]*\]\(\s*<?([^)\s>]+)>?[^)]*\)/g)].find((m) => isDrawioLink(m[1]));
+  if (img) {
+    const url = await editDrawio({ src: img[1], absolute });
+    if (!url) return;
+    // The text may have changed while drawing: find the link again.
+    const doc = view.state.doc.toString();
+    const at = doc.indexOf(img[0]);
+    if (at < 0) return;
+    const from = at + img[0].indexOf(img[1]);
+    view.dispatch({ changes: { from, to: from + img[1].length, insert: url }, userEvent: 'input' });
+    view.focus();
+    return;
+  }
+  const url = await editDrawio({ absolute });
+  if (!url) return;
+  insertSnippet(view, `![diagram](${url})`, true);
+  view.focus();
+}
+
+export function alertInline(msg: string, ms = 3000) {
   const el = document.createElement('div');
   el.className = 'toast err';
   el.textContent = msg;
   (document.querySelector('.toasts') ?? document.body).appendChild(el);
-  setTimeout(() => el.remove(), 3000);
+  setTimeout(() => el.remove(), ms);
 }
 
 /* ---------- side panel ---------- */
@@ -415,7 +451,7 @@ export const MarkdownView = forwardRef<HTMLDivElement, ViewProps>(function Markd
     if ((a.getAttribute('href') || '').startsWith('#')) e.preventDefault();
   };
   // React replaces the HTML only when it changes; draw the Mermaid diagrams in it each time.
-  useLayoutEffect(() => renderDiagrams(inner.current), [html]);
+  useLayoutEffect(() => { renderDiagrams(inner.current); renderUploads(inner.current); }, [html]);
   return (
     <div
       id={id}

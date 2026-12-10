@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { GitLab } from './lib/gitlab';
 import { createFakeGitLab } from './lib/demo';
 import { Service } from './lib/service';
-import { isConfigured, loadSettings, saveSettings, type Settings } from './lib/settings';
+import { DEFAULT_DRAWIO_URL, isConfigured, loadSettings, saveSettings, type Settings } from './lib/settings';
+import { setUploadHost } from './editor/uploads';
 import { UPDATE_LABEL, updateProblem, type Item } from './lib/model';
 import type { GlUser } from './lib/gitlab';
 import { parseLine, parseUpdate, updateNote } from './lib/parser';
@@ -139,6 +140,22 @@ export default function App() {
         setStatus('error');
       });
   }, [svc, reload]);
+
+  // Uploaded images and draw.io diagrams are read and written with the token (editor/uploads.ts).
+  useEffect(() => {
+    if (!svc || status !== 'ready') return;
+    const s = svc.settings;
+    setUploadHost({
+      baseUrl: s.baseUrl,
+      drawioUrl: s.drawioUrl?.trim() || DEFAULT_DRAWIO_URL,
+      download: (r) => svc.gl.uploadedFile(r.project ?? svc.project.id, r.secret, r.name),
+      upload: async (file, name, absolute) => {
+        const up = await svc.gl.uploadFile(svc.project.id, file, name);
+        return absolute ? svc.gl.webUrl(`${svc.project.path_with_namespace}${up.url}`) : up.url;
+      },
+    });
+    return () => setUploadHost(null);
+  }, [svc, status]);
 
   useEffect(() => {
     const onHash = () => {

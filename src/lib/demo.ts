@@ -81,6 +81,8 @@ interface Db {
   commits: FakeCommit[];
   /** "project:<id>" or "group:<id>" → pages */
   wikis: Record<string, WikiPage[]>;
+  /** "projectId:secret:filename" → { type, base64 } (project uploads: pasted images, draw.io diagrams) */
+  uploads?: Record<string, { type: string; data: string }>;
 }
 
 const BASE = 'https://gitlab.demo.local';
@@ -579,7 +581,8 @@ export function createFakeGitLab(initial?: Db, persist = false) {
     const url = new URL(input);
     const path = url.pathname.replace(/^\/api\/v4/, '');
     const method = (init?.method ?? 'GET').toUpperCase();
-    const body = init?.body ? JSON.parse(String(init.body)) : {};
+    const form = typeof FormData !== 'undefined' && init?.body instanceof FormData ? init.body : null;
+    const body = init?.body && !form ? JSON.parse(String(init.body)) : {};
     const q = url.searchParams;
     let m: RegExpMatchArray | null;
     const now = new Date().toISOString();
@@ -638,6 +641,29 @@ export function createFakeGitLab(initial?: Db, persist = false) {
     const sub = m[2] ?? '';
 
     if (sub === '' && method === 'GET') return json(p);
+    // ---------- project uploads ----------
+    if (sub === '/uploads' && method === 'POST') {
+      const file = form?.get('file');
+      if (!file || typeof file === 'string') return json({ message: 'file is missing' }, 400);
+      const name = (file as File).name || 'file';
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      let bin = '';
+      for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+      const secret = (db.seq++).toString(16).padStart(8, '0') + Math.random().toString(16).slice(2, 10).padEnd(8, '0');
+      (db.uploads ??= {})[`${p.id}:${secret}:${name}`] = { type: file.type || 'application/octet-stream', data: btoa(bin) };
+      save();
+      const url = `/uploads/${secret}/${name}`;
+      const image = /\.(svg|png|jpe?g|gif|webp)$/i.test(name);
+      return json({ alt: name, url, full_path: `/-/project/${p.id}${url}`, markdown: `${image ? '!' : ''}[${name}](${url})` }, 201);
+    }
+    if ((m = sub.match(/^\/uploads\/([^/]+)\/([^/]+)$/)) && method === 'GET') {
+      const up = db.uploads?.[`${p.id}:${decodeURIComponent(m[1])}:${decodeURIComponent(m[2])}`];
+      if (!up) return json({ message: '404 Not Found' }, 404);
+      const bin = atob(up.data);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      return new Response(bytes, { status: 200, headers: { 'content-type': up.type } });
+    }
     if (sub === '/members/all') {
       const query = (q.get('query') ?? '').toLowerCase();
       return json(db.users.filter((u) => u.username.includes(query) || u.name.toLowerCase().includes(query)));

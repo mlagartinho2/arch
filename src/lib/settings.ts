@@ -50,6 +50,8 @@ export interface Settings {
   defaultFollowUpDays: number;
   /** Issue (number, in the follow-ups project) that the weekly digest is posted to as a comment; empty = copy only */
   digestIssue: string;
+  /** diagrams.net (draw.io) editor that + Insert ▸ draw.io diagram opens, like GitLab's integration; empty = the default */
+  drawioUrl: string;
   /** Run against an in-memory fake GitLab (no token needed) */
   demo: boolean;
 }
@@ -76,6 +78,8 @@ export function migrateLegacyStorage() {
   }
 }
 
+export const DEFAULT_DRAWIO_URL = 'https://embed.diagrams.net';
+
 export const defaultSettings: Settings = {
   baseUrl: '',
   token: '',
@@ -91,6 +95,7 @@ export const defaultSettings: Settings = {
   adoptionDays: 30,
   defaultFollowUpDays: 7,
   digestIssue: '',
+  drawioUrl: DEFAULT_DRAWIO_URL,
   demo: false,
 };
 
