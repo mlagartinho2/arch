@@ -55,6 +55,8 @@ test.describe('click to edit a diagram on its drawing', () => {
     await svgText(block, 'confirmed').click(); // "Order confirmed" wraps onto two lines
     await bar.getByLabel('Shape').selectOption('diamond');
     await expect.poll(() => code(block)).toContain('reserve --> done{Order confirmed}');
+    await expect(bar.getByLabel('Shape')).toHaveValue('diamond'); // the bar stays for more changes
+    await bar.getByRole('button', { name: 'OK' }).click();
 
     // Connect to…, then a click on the other box adds the arrow.
     await svgText(block, 'customer').click();
@@ -158,19 +160,54 @@ test.describe('click to edit a diagram on its drawing', () => {
     await expect.poll(() => code(block)).toContain('Rel(api, web, "Sends orders", "JSON/HTTPS")');
   });
 
-  test('OK saves the text, Cancel closes the bar without a change', async ({ page }) => {
+  test('the bar stays open for more changes; Cancel undoes them all, OK keeps them', async ({ page }) => {
     const block = await addDiagram(page, 'State diagram');
     const bar = block.locator('.dg-bar');
+    const start = await code(block);
 
+    // Typing that was not saved.
     await svgText(block, 'Rejected').click();
     await bar.locator('.dg-text').fill('Dropped');
     await bar.getByRole('button', { name: 'Cancel' }).click();
     await expect(bar).toHaveCount(0);
-    expect(await code(block)).not.toContain('Dropped');
+    expect(await code(block)).toBe(start);
 
-    await svgText(block, 'Rejected').click();
-    await bar.locator('.dg-text').fill('Declined');
+    // A flip shows at once and the bar stays; + Next state too; Cancel takes both back.
+    await svgText(block, 'board').click();
+    await bar.getByRole('button', { name: '⇄ Flip' }).click();
+    await expect.poll(() => code(block)).toContain('Accepted --> Proposed: board agrees');
+    await expect(bar.getByLabel('Text on the transition')).toHaveValue('board agrees');
+    await bar.getByRole('button', { name: 'Cancel' }).click();
+    await expect.poll(() => code(block)).toBe(start);
+
+    await svgText(block, 'Superseded').click();
+    await bar.getByRole('button', { name: '+ Next state' }).click();
+    await expect.poll(() => code(block)).toContain('Superseded --> State1');
+    await expect(bar.locator('.dg-text')).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect.poll(() => code(block)).toBe(start);
+
+    // OK keeps a change made with a button and the text typed.
+    await svgText(block, 'board').click();
+    await bar.getByRole('button', { name: '⇄ Flip' }).click();
+    await expect(bar.getByLabel('Text on the transition')).toHaveValue('board agrees');
+    await bar.getByLabel('Text on the transition').fill('reopened');
     await bar.getByRole('button', { name: 'OK' }).click();
-    await expect.poll(() => code(block)).toContain('Proposed --> Declined');
+    await expect(bar).toHaveCount(0);
+    await expect.poll(() => code(block)).toContain('Accepted --> Proposed: reopened');
+  });
+
+  test('flowchart: a flipped arrow stays selected, Cancel turns it back', async ({ page }) => {
+    const block = await addDiagram(page, 'Flowchart');
+    const bar = block.locator('.dg-bar');
+    const start = await code(block);
+    await svgText(block, 'Yes').click();
+    await bar.getByRole('button', { name: '⇄ Flip' }).click();
+    await expect.poll(() => code(block)).toContain('reserve[Reserve items] -->|Yes| check');
+    await expect(bar.getByLabel('Text on the arrow')).toHaveValue('Yes');
+    await bar.getByLabel('Line').selectOption('dotted');
+    await expect.poll(() => code(block)).toContain('reserve[Reserve items] -.->|Yes| check');
+    await bar.getByRole('button', { name: 'Cancel' }).click();
+    await expect.poll(() => code(block)).toBe(start);
   });
 });

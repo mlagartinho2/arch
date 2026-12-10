@@ -10,7 +10,7 @@ import {
   setC4RelTechn, setCardinality, setRelationLabel, setTransitionLabel, stateLabel, type EditableType,
   addMessage, addNextStep, addParticipant, connect, deleteEdge, deleteMessage, deleteNode, deleteParticipant, diagramType, findEdge, flipEdge, flipMessage,
   flowNode, parseSequence, participant, renameNode, renameParticipant, setEdgeLabel, setEdgeStyle, setMessageText, setShape, SHAPES, toggleReply,
-  type EdgeStyle, type FlowShape,
+  parseFlow, type EdgeStyle, type FlowEdge, type FlowShape,
 } from '../mermaidEdit';
 import { alertInline } from '../paste';
 
@@ -29,6 +29,11 @@ export type DiagramTarget =
 /** A C4 diagram's relation lines, in the order of the Rel lines (each line or path, then its texts). */
 const c4RelLines = (svg: SVGSVGElement) =>
   [...svg.querySelectorAll('line, path')].filter((e) => !e.closest('g.node, defs, marker') && !e.classList.contains('dg-hit') && e.parentElement?.querySelector(':scope > text'));
+/** The drawing's id of an arrow once it is flipped (Mermaid numbers arrows between the same two boxes). */
+const flippedEdge = (src: string, e: FlowEdge): DiagramTarget => ({
+  kind: 'edge',
+  id: `L_${e.to}_${e.from}_${parseFlow(src).edges.filter((x) => x.from === e.to && x.to === e.from && x.line < e.line).length}`,
+});
 const nodeId = (g: Element, kind: string) => g.id.match(new RegExp(`-${kind}-(.+)-\\d+$`))?.[1];
 
 /** What was clicked in a drawn diagram, if it is something Arch can edit. */
@@ -117,10 +122,20 @@ export function diagramEditing(host: HTMLElement, o: Options) {
   /** "Connect to…": the box or state the arrow starts from. */
   let connecting: { from: string; kind: 'node' | 'state' } | null = null;
   let bar: HTMLElement | null = null;
+  /** The code when the bar was opened: Cancel puts it back. Null when no bar is open. */
+  let base: string | null = null;
+  /** Set by OK and Enter: the change ends the editing, the bar closes. */
+  let ending = false;
   const svg = () => host.querySelector<SVGSVGElement>('.diagram-out svg');
   const type = () => diagramType(o.src());
 
-  const run = (f: () => string, next?: DiagramTarget, rename = false) => {
+  /**
+   * Applies a change at once. The bar opens again on `next` (by default the same element) once it is
+   * drawn, so more changes can follow; `null` (Delete) or OK/Enter ends the editing.
+   */
+  const run = (f: () => string, next?: DiagramTarget | null, rename = false) => {
+    const end = ending;
+    ending = false;
     let out: string;
     try {
       out = f();
@@ -128,11 +143,37 @@ export function diagramEditing(host: HTMLElement, o: Options) {
       alertInline((e as Error).message, 5000);
       return;
     }
-    if (out === o.src()) return close();
-    pending = next ? { target: next, rename } : null;
+    const target = end || next === null ? null : next ?? selected;
+    if (out === o.src()) return target ? undefined : finish();
+    pending = target ? { target, rename } : null;
+    if (!target) base = null;
     close();
     o.apply(out);
   };
+  /** OK: keeps every change. */
+  function finish() {
+    base = null;
+    close();
+  }
+  /** Cancel or Esc: the code goes back to what it was when the bar opened. */
+  function cancel() {
+    const b = base;
+    base = null;
+    pending = null;
+    close();
+    if (b !== null && b !== o.src()) o.apply(b);
+  }
+  /** Leaves "Connect to…" without adding an arrow: the bar of the box or state comes back. */
+  function backFromConnecting() {
+    const c = connecting;
+    if (c) open({ kind: c.kind, id: c.from });
+    else close();
+  }
+  /** A click on an element: a new editing starts, unless it is the one already open. */
+  function start(t: DiagramTarget, focusText = false) {
+    if (!(selected && JSON.stringify(selected) === JSON.stringify(t))) base = o.src();
+    open(t, focusText);
+  }
 
   function close() {
     selected = null;
@@ -179,8 +220,8 @@ export function diagramEditing(host: HTMLElement, o: Options) {
     i.placeholder = label;
     i.addEventListener('keydown', (e) => {
       e.stopPropagation();
-      if (e.key === 'Enter') { e.preventDefault(); onEnter(i.value); }
-      if (e.key === 'Escape') { e.preventDefault(); close(); }
+      if (e.key === 'Enter') { e.preventDefault(); ending = true; onEnter(i.value); }
+      if (e.key === 'Escape') { e.preventDefault(); cancel(); }
     });
     return i;
   };
@@ -209,9 +250,9 @@ export function diagramEditing(host: HTMLElement, o: Options) {
         btn('Connect to…', 'Then click the box the arrow goes to', () => {
           connecting = { from: t.id, kind: 'node' };
           host.classList.add('dg-connecting');
-          bar!.replaceChildren(Object.assign(document.createElement('span'), { className: 'small', textContent: 'Click the box the arrow goes to (Esc cancels)' }), btn('Cancel', 'Cancel', close));
+          bar!.replaceChildren(Object.assign(document.createElement('span'), { className: 'small', textContent: 'Click the box the arrow goes to (Esc cancels)' }), btn('Cancel', 'Back to the bar', backFromConnecting));
         }),
-        btn('Delete', 'Delete this box and its arrows', () => run(() => deleteNode(o.src(), t.id)), 'ghost xs dg-del'),
+        btn('Delete', 'Delete this box and its arrows', () => run(() => deleteNode(o.src(), t.id), null), 'ghost xs dg-del'),
       );
     } else if (t.kind === 'edge') {
       const e = findEdge(src, t.id);
@@ -220,8 +261,8 @@ export function diagramEditing(host: HTMLElement, o: Options) {
       bar.append(
         text,
         select('Line', [['solid', 'Solid'], ['dotted', 'Dotted'], ['thick', 'Thick']], e.style, (v) => run(() => setEdgeStyle(o.src(), t.id, v as EdgeStyle))),
-        btn('⇄ Flip', 'Point the arrow the other way', () => run(() => flipEdge(o.src(), t.id))),
-        btn('Delete', 'Delete this arrow', () => run(() => deleteEdge(o.src(), t.id)), 'ghost xs dg-del'),
+        btn('⇄ Flip', 'Point the arrow the other way', () => run(() => flipEdge(o.src(), t.id), flippedEdge(o.src(), e))),
+        btn('Delete', 'Delete this arrow', () => run(() => deleteEdge(o.src(), t.id), null), 'ghost xs dg-del'),
       );
     } else if (t.kind === 'actor') {
       const p = participant(src, t.id);
@@ -234,7 +275,7 @@ export function diagramEditing(host: HTMLElement, o: Options) {
           ? [select('Add a message to…', [['', '+ Message to…'], ...others.map((x): [string, string] => [x.id, x.label])], '', (to) => to && run(() => addMessage(o.src(), t.id, to), { kind: 'message', index: n }, true))]
           : []),
         btn('+ Participant', 'Add a participant', () => { const r = addParticipant(o.src()); run(() => r.src, { kind: 'actor', id: r.id }, true); }),
-        btn('Delete', 'Delete this participant and its messages', () => run(() => deleteParticipant(o.src(), t.id)), 'ghost xs dg-del'),
+        btn('Delete', 'Delete this participant and its messages', () => run(() => deleteParticipant(o.src(), t.id), null), 'ghost xs dg-del'),
       );
     } else if (t.kind === 'state') {
       text = textBox(stateLabel(src, t.id), 'Name of the state', (v) => run(() => renameState(o.src(), t.id, v)));
@@ -244,9 +285,9 @@ export function diagramEditing(host: HTMLElement, o: Options) {
         btn('Connect to…', 'Then click the state the transition goes to', () => {
           connecting = { from: t.id, kind: 'state' };
           host.classList.add('dg-connecting');
-          bar!.replaceChildren(Object.assign(document.createElement('span'), { className: 'small', textContent: 'Click the state it goes to (Esc cancels)' }), btn('Cancel', 'Cancel', close));
+          bar!.replaceChildren(Object.assign(document.createElement('span'), { className: 'small', textContent: 'Click the state it goes to (Esc cancels)' }), btn('Cancel', 'Back to the bar', backFromConnecting));
         }),
-        btn('Delete', 'Delete this state and its transitions', () => run(() => deleteState(o.src(), t.id)), 'ghost xs dg-del'),
+        btn('Delete', 'Delete this state and its transitions', () => run(() => deleteState(o.src(), t.id), null), 'ghost xs dg-del'),
       );
     } else if (t.kind === 'transition') {
       const tr = parseState(src).transitions[t.index];
@@ -255,7 +296,7 @@ export function diagramEditing(host: HTMLElement, o: Options) {
       bar.append(
         text,
         btn('⇄ Flip', 'Point the transition the other way', () => run(() => flipTransition(o.src(), t.index))),
-        btn('Delete', 'Delete this transition', () => run(() => deleteTransition(o.src(), t.index)), 'ghost xs dg-del'),
+        btn('Delete', 'Delete this transition', () => run(() => deleteTransition(o.src(), t.index), null), 'ghost xs dg-del'),
       );
     } else if (t.kind === 'entity') {
       const others = parseEr(src).entities.filter((x) => x !== t.id);
@@ -266,7 +307,7 @@ export function diagramEditing(host: HTMLElement, o: Options) {
         ...(others.length
           ? [select('Add a relationship to…', [['', '+ Relationship to…'], ...others.map((x): [string, string] => [x, x])], '', (to) => to && run(() => addRelation(o.src(), t.id, to), { kind: 'relation', index: parseEr(o.src()).relations.length }, true))]
           : []),
-        btn('Delete', 'Delete this entity and its relationships', () => run(() => deleteEntity(o.src(), t.id)), 'ghost xs dg-del'),
+        btn('Delete', 'Delete this entity and its relationships', () => run(() => deleteEntity(o.src(), t.id), null), 'ghost xs dg-del'),
       );
     } else if (t.kind === 'relation') {
       const r = parseEr(src).relations[t.index];
@@ -277,7 +318,7 @@ export function diagramEditing(host: HTMLElement, o: Options) {
         text,
         select(`How many ${r.a}`, many.map(([v, l]) => [v, `${r.a}: ${l}`]), String(cardinalityIndex(r.left)), (v) => run(() => setCardinality(o.src(), t.index, 'a', Number(v)), { kind: 'relation', index: t.index })),
         select(`How many ${r.b}`, many.map(([v, l]) => [v, `${r.b}: ${l}`]), String(cardinalityIndex(r.right)), (v) => run(() => setCardinality(o.src(), t.index, 'b', Number(v)), { kind: 'relation', index: t.index })),
-        btn('Delete', 'Delete this relationship', () => run(() => deleteRelation(o.src(), t.index)), 'ghost xs dg-del'),
+        btn('Delete', 'Delete this relationship', () => run(() => deleteRelation(o.src(), t.index), null), 'ghost xs dg-del'),
       );
     } else if (t.kind === 'c4el') {
       const el = c4Element(src, t.id);
@@ -299,7 +340,7 @@ export function diagramEditing(host: HTMLElement, o: Options) {
         ...(others.length
           ? [select('Add a relation to…', [['', '+ Relation to…'], ...others.map((x): [string, string] => [x.args[0], x.args[1] ?? x.args[0]])], '', (to) => to && run(() => addC4Rel(o.src(), t.id, to), { kind: 'c4rel', index: parseC4(o.src()).rels.length }, true))]
           : []),
-        btn('Delete', 'Delete this element and its relations', () => run(() => deleteC4Element(o.src(), t.id)), 'ghost xs dg-del'),
+        btn('Delete', 'Delete this element and its relations', () => run(() => deleteC4Element(o.src(), t.id), null), 'ghost xs dg-del'),
       );
     } else if (t.kind === 'c4rel') {
       const r = c4Rel(src, t.index);
@@ -311,7 +352,7 @@ export function diagramEditing(host: HTMLElement, o: Options) {
         text,
         techn,
         btn('⇄ Flip', 'Point the relation the other way', () => run(() => flipC4Rel(o.src(), t.index))),
-        btn('Delete', 'Delete this relation', () => run(() => deleteC4Rel(o.src(), t.index)), 'ghost xs dg-del'),
+        btn('Delete', 'Delete this relation', () => run(() => deleteC4Rel(o.src(), t.index), null), 'ghost xs dg-del'),
       );
     } else {
       const m = parseSequence(src).messages[t.index];
@@ -321,7 +362,7 @@ export function diagramEditing(host: HTMLElement, o: Options) {
         text,
         btn(m.arrow.startsWith('--') ? '→ Call' : '⇠ Reply', m.arrow.startsWith('--') ? 'Make it a call (solid line)' : 'Make it a reply (dashed line)', () => run(() => toggleReply(o.src(), t.index))),
         btn('⇄ Flip', 'Swap sender and receiver', () => run(() => flipMessage(o.src(), t.index))),
-        btn('Delete', 'Delete this message', () => run(() => deleteMessage(o.src(), t.index)), 'ghost xs dg-del'),
+        btn('Delete', 'Delete this message', () => run(() => deleteMessage(o.src(), t.index), null), 'ghost xs dg-del'),
       );
     }
     // A footer like a dialog's: Delete on the left, Cancel and OK on the right.
@@ -332,8 +373,8 @@ export function diagramEditing(host: HTMLElement, o: Options) {
     foot.append(
       ...(del ? [del] : []),
       Object.assign(document.createElement('span'), { className: 'dg-gap' }),
-      btn('Cancel', 'Close without changing it (Esc)', close),
-      btn('OK', 'Save the text (Enter)', () => (ok ? ok() : close()), 'primary xs'),
+      btn('Cancel', 'Undo the changes made since this opened (Esc)', cancel),
+      btn('OK', 'Keep the changes (Enter)', () => { ending = true; if (ok) ok(); else finish(); }, 'primary xs'),
     );
     bar.append(foot);
     // Under the element, inside the drawing's box.
@@ -352,10 +393,10 @@ export function diagramEditing(host: HTMLElement, o: Options) {
     if (connecting) {
       e.stopPropagation();
       const c = connecting;
-      if (t?.kind === c.kind && t.id !== c.from) run(() => (c.kind === 'node' ? connect(o.src(), c.from, t.id) : connectStates(o.src(), c.from, t.id)));
+      if (t?.kind === c.kind && t.id !== c.from) run(() => (c.kind === 'node' ? connect(o.src(), c.from, t.id) : connectStates(o.src(), c.from, t.id)), { kind: c.kind, id: c.from });
       return;
     }
-    if (t) { e.stopPropagation(); open(t); } else close();
+    if (t) { e.stopPropagation(); start(t); } else finish();
   };
   const onDbl = (e: MouseEvent) => {
     const s = svg();
@@ -363,9 +404,13 @@ export function diagramEditing(host: HTMLElement, o: Options) {
     const t = targetOf(e.target as Element, s, type());
     if (!t) return; // the block's own double-click opens the code
     e.stopPropagation();
-    open(t, true);
+    start(t, true);
   };
-  const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && (bar || connecting)) { e.stopPropagation(); close(); } };
+  const onKey = (e: KeyboardEvent) => {
+    if (e.key !== 'Escape' || !(bar || connecting)) return;
+    e.stopPropagation();
+    if (connecting) backFromConnecting(); else cancel();
+  };
   host.addEventListener('click', onClick);
   host.addEventListener('dblclick', onDbl, true);
   host.addEventListener('keydown', onKey);
@@ -395,6 +440,7 @@ export function diagramEditing(host: HTMLElement, o: Options) {
         pending = null;
         open(p.target, p.rename);
       }
+      if (!bar) base = null; // nothing open: the changes stay
     },
     /** The current selection, for tests and the header. */
     selected: () => selected,
