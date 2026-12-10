@@ -17,9 +17,11 @@ import { Decoration, DecorationSet, EditorView, type NodeView } from 'prosemirro
 import { isInTable, tableEditing } from 'prosemirror-tables';
 import { dueTokens, slashFor, type EditorMode, type ItemRef, type Person } from '../completions';
 import { renderDiagrams } from '../diagrams';
+import { diagramEditing } from './diagramEdit';
 import { editDrawio, isDrawioLink } from '../drawio';
 import { uploadHost, uploadRef, uploadUrl } from '../uploads';
 import { DIAGRAMS, diagramKind } from '../mermaid';
+import { diagramType } from '../mermaidEdit';
 import { CODE_LANGS } from '../parts';
 import { alertInline, filesToUpload, uploadFileAsMarkdown, uploadName } from '../paste';
 import type { ArchKnowledge } from '../setup';
@@ -327,6 +329,7 @@ class CodeBlockView implements NodeView {
   private timer = 0;
   private editing = false;
   private lines = 0;
+  private clicks: ReturnType<typeof diagramEditing>;
   constructor(private node: Node, private view: EditorView, private getPos: () => number | undefined, decorations: readonly Decoration[]) {
     this.dom = document.createElement('div');
     this.dom.className = 'rich-codeblock';
@@ -368,6 +371,16 @@ class CodeBlockView implements NodeView {
     this.diagram.contentEditable = 'false';
     this.diagram.title = 'Double-click to edit';
     this.diagram.addEventListener('dblclick', () => this.startEditing());
+    // Flowcharts and sequence diagrams: click a box, an arrow, a participant or a message to change it.
+    this.clicks = diagramEditing(this.diagram, {
+      src: () => this.node.textContent,
+      apply: (next) => {
+        const pos = this.getPos();
+        if (pos === undefined) return;
+        this.view.dispatch(this.view.state.tr.insertText(next, pos + 1, pos + 1 + this.node.content.size));
+      },
+    });
+    this.diagram.addEventListener('diagram-drawn', () => this.clicks.drawn());
     this.diagram.addEventListener('diagram-error', (e) => this.markError((e as CustomEvent<{ line?: number }>).detail.line));
     body.append(src, this.diagram);
     this.dom.append(head, body);
@@ -413,6 +426,9 @@ class CodeBlockView implements NodeView {
     this.dom.classList.toggle('rich-mermaid', mermaid);
     this.dom.classList.toggle('editing', mermaid && this.editing);
     this.kind.textContent = mermaid ? `${diagramKind(text)} · Mermaid` : '';
+    this.diagram.title = mermaid && diagramType(text)
+      ? 'Click a box, an arrow, a participant or a message to change it; double-click elsewhere for the code'
+      : 'Double-click to edit';
     this.diagram.hidden = !mermaid;
     if (mermaid) {
       const n = text.split('\n').length;
@@ -448,7 +464,7 @@ class CodeBlockView implements NodeView {
   }
   stopEvent(e: Event) { return !this.contentDOM.contains(e.target as globalThis.Node); }
   ignoreMutation(m: MutationRecord | { type: 'selection'; target: globalThis.Node }) { return !this.contentDOM.contains(m.target); }
-  destroy() { clearTimeout(this.timer); }
+  destroy() { clearTimeout(this.timer); this.clicks.destroy(); }
 }
 
 /* ---------- Markdown shortcuts while typing ---------- */

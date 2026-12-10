@@ -948,3 +948,20 @@ span.who { display: inline-flex; align-items: center; gap: 6px; }
 .drawio-bar .drawio-status.err { color: var(--err); }
 .drawio-frame { flex: 1; width: 100%; border: 0; background: #fff; }
 .rich-uploading { display: inline-block; padding: 2px 8px; border-radius: 4px; background: var(--sunken); color: var(--ink-3); font-size: 12px; }
+
+/* ---------- click to edit a diagram on its drawing (rich text) ---------- */
+.rich-diagram { position: relative; }
+.rich-diagram.dg-clickable g.node, .rich-diagram.dg-clickable g.edgeLabel, .rich-diagram.dg-clickable rect.actor, .rich-diagram.dg-clickable text.actor,
+.rich-diagram.dg-clickable text.messageText, .rich-diagram.dg-clickable [class^="messageLine"], .rich-diagram.dg-clickable .dg-hit { cursor: pointer; }
+.rich-diagram .dg-hit { fill: none !important; stroke: transparent !important; stroke-width: 14px !important; pointer-events: stroke; }
+.rich-diagram .dg-sel { outline: 2px solid var(--accent); outline-offset: 3px; }
+.rich-diagram path.dg-sel { outline: none; stroke: var(--accent) !important; stroke-width: 3px !important; }
+.rich-diagram.dg-connecting g.node { cursor: crosshair; }
+.dg-bar { position: absolute; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 5px; max-width: 380px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow); font-size: 12px; }
+.dg-bar .dg-text { flex: 1 1 140px; min-width: 120px; padding: 3px 6px; font-size: 12px; border: 1px solid var(--line); border-radius: 5px; background: var(--bg); }
+.dg-bar select.xs { padding: 2px 4px; font-size: 12px; }
+.dg-bar .dg-del { color: var(--err); }
+/* The bar may reach below the block. */
+.rich-ed .rich-codeblock.rich-mermaid { overflow: visible; }
+.rich-ed .rich-mermaid .rich-code-h { border-radius: 9px 9px 0 0; }
+.rich-ed .rich-mermaid:not(.editing) .rich-diagram { border-radius: 0 0 9px 9px; }
