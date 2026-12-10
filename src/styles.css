@@ -961,6 +961,8 @@ span.who { display: inline-flex; align-items: center; gap: 6px; }
 .dg-bar .dg-text { flex: 1 1 140px; min-width: 120px; padding: 3px 6px; font-size: 12px; border: 1px solid var(--line); border-radius: 5px; background: var(--bg); }
 .dg-bar select.xs { padding: 2px 4px; font-size: 12px; }
 .dg-bar .dg-del { color: var(--err); }
+.dg-bar .dg-foot { flex: 1 1 100%; display: flex; align-items: center; gap: 4px; padding-top: 4px; border-top: 1px solid var(--line); }
+.dg-bar .dg-gap { flex: 1; }
 /* The bar may reach below the block. */
 .rich-ed .rich-codeblock.rich-mermaid { overflow: visible; }
 .rich-ed .rich-mermaid .rich-code-h { border-radius: 9px 9px 0 0; }

@@ -168,8 +168,11 @@ export function diagramEditing(host: HTMLElement, o: Options) {
     s.addEventListener('change', () => onChange(s.value));
     return s;
   };
+  /** What OK does: the same as Enter in the bar's text box. */
+  let submit: (() => void) | null = null;
   const textBox = (value: string, label: string, onEnter: (v: string) => void) => {
     const i = document.createElement('input');
+    submit = () => onEnter(i.value);
     i.className = 'dg-text';
     i.value = value;
     i.setAttribute('aria-label', label);
@@ -195,6 +198,7 @@ export function diagramEditing(host: HTMLElement, o: Options) {
     bar.className = 'dg-bar';
     bar.setAttribute('role', 'toolbar');
     let text: HTMLInputElement;
+    submit = null;
     if (t.kind === 'node') {
       const n = flowNode(src, t.id);
       text = textBox(n.label, 'Text of the box', (v) => run(() => renameNode(o.src(), t.id, v)));
@@ -320,6 +324,18 @@ export function diagramEditing(host: HTMLElement, o: Options) {
         btn('Delete', 'Delete this message', () => run(() => deleteMessage(o.src(), t.index)), 'ghost xs dg-del'),
       );
     }
+    // A footer like a dialog's: Delete on the left, Cancel and OK on the right.
+    const del = bar.querySelector('.dg-del');
+    const foot = document.createElement('div');
+    foot.className = 'dg-foot';
+    const ok = submit as (() => void) | null;
+    foot.append(
+      ...(del ? [del] : []),
+      Object.assign(document.createElement('span'), { className: 'dg-gap' }),
+      btn('Cancel', 'Close without changing it (Esc)', close),
+      btn('OK', 'Save the text (Enter)', () => (ok ? ok() : close()), 'primary xs'),
+    );
+    bar.append(foot);
     // Under the element, inside the drawing's box.
     const hb = host.getBoundingClientRect();
     const eb = els[0].getBoundingClientRect();
