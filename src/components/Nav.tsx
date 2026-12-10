@@ -1,4 +1,4 @@
-/* The left navigation: two meeting actions, then foldable groups (Follow-up, Meetings, Domains), then a slim footer whose @name opens the theme and settings menu. */
+/* The left navigation: foldable groups (Follow-up, Meetings, Domains), then a slim footer whose @name opens the theme and settings menu. */
 import { useEffect, useRef, useState } from 'react';
 import { isMine, isOverdue, isTrackable, isWaiting } from '../lib/model';
 import { THEMES, loadTheme, setTheme, type Theme } from '../lib/theme';
@@ -62,7 +62,7 @@ function loadFolded(): GroupId[] {
 }
 
 export function Nav({ view, onSettings }: { view: View; onSettings: () => void }) {
-  const { svc, items, me, today, go, prepare, standards } = useApp();
+  const { svc, items, me, today, go, standards } = useApp();
   const hash = useHash();
   const [folded, setFolded] = useState<GroupId[]>(loadFolded);
   useEffect(() => {
@@ -98,14 +98,6 @@ export function Nav({ view, onSettings }: { view: View; onSettings: () => void }
         <ArchMark size={26} />
         Arch
         {svc.settings.demo && <span className="demo-tag">demo</span>}
-      </div>
-      <div className="nav-actions">
-        <button className="primary capture-btn" onClick={() => go('capture')} title="Capture meeting notes">
-          + Notes <kbd>n</kbd>
-        </button>
-        <button className="prep-btn" id="nav-prepare" onClick={() => prepare()} title="Prepare a meeting">
-          ✎ Prepare <kbd>p</kbd>
-        </button>
       </div>
       {NAV_GROUPS.map((g) => {
         const isFolded = folded.includes(g.id);
@@ -223,5 +215,21 @@ function UserMenu({ me, project, onSettings }: { me: string; project: string; on
         </span>
       </button>
     </div>
+  );
+}
+
+/** The two meeting actions at the right end of the top bar (v0.18): Prepare, then + Meeting notes in the corner. */
+export function MeetingActions({ view }: { view: View }) {
+  const { go, prepare } = useApp();
+  return (
+    <>
+      <span className="tb-sep" />
+      <button className="ghost tb-action" id="top-prepare" aria-pressed={view === 'prepare'} onClick={() => prepare()} title="Prepare a meeting (p)">
+        ✎ Prepare <kbd>p</kbd>
+      </button>
+      <button className="primary tb-action" id="top-notes" aria-pressed={view === 'capture'} onClick={() => go('capture')} title="Capture meeting notes (n)">
+        + Meeting notes <kbd>n</kbd>
+      </button>
+    </>
   );
 }

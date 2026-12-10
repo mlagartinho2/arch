@@ -19,6 +19,17 @@ test.describe('navigation', () => {
     await expect(page.locator('[data-nav="meetings"]')).toBeVisible();
   });
 
+  test('the meeting actions sit at the right end of the top bar, after ↻', async ({ page }) => {
+    const bar = page.locator('header.topbar');
+    await expect(page.locator('nav.nav').getByRole('button', { name: /Meeting notes|Prepare/ })).toHaveCount(0);
+    const ids = await bar.locator('#refresh-state, button').evaluateAll((els) => els.map((e) => e.id || e.textContent?.trim()));
+    expect(ids.slice(-4)).toEqual(['refresh-state', '↻', 'top-prepare', 'top-notes']);
+    await page.locator('#top-notes').click();
+    await expect(page).toHaveURL(/#\/capture$/);
+    await expect(page.locator('#top-notes')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('#top-prepare')).toHaveAttribute('aria-pressed', 'false');
+  });
+
   test('g then a key jumps to a view; Prepare and Settings are buttons', async ({ page }) => {
     await page.keyboard.press('g');
     await page.keyboard.press('x');
@@ -27,7 +38,7 @@ test.describe('navigation', () => {
     await page.keyboard.press('m');
     await expect(page).toHaveURL(/#\/mine$/);
     await expect(page.locator('[data-nav="mine"]')).toHaveClass(/active/);
-    await page.locator('#nav-prepare').click();
+    await page.locator('#top-prepare').click();
     await expect(page).toHaveURL(/#\/prepare$/);
     await page.locator('#nav-me').click();
     await page.locator('#nav-settings').click();

@@ -20,7 +20,7 @@ import { SettingsView } from './components/SettingsView';
 import { DecisionsView, FocusView, DigestView, MeetingsView, MineView, WaitingView } from './components/Views';
 import { Standards } from './components/Standards';
 import { MatrixView, TopicsScreen, useHash } from './components/Topics';
-import { JUMP_KEYS, Nav } from './components/Nav';
+import { JUMP_KEYS, MeetingActions, Nav } from './components/Nav';
 import { KindTag } from './components/ui';
 import { ArchMark } from './components/ArchMark';
 
@@ -450,6 +450,7 @@ export default function App() {
               ↻
             </button>
             {busy > 0 && <span className="spinner" />}
+            <MeetingActions view={view} />
           </header>
           {svc.missingLabels.length > 0 && (
             <div className="banner">
