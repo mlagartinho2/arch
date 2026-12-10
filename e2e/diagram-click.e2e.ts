@@ -97,4 +97,64 @@ test.describe('click to edit a diagram on its drawing', () => {
     await block.locator('.rich-diagram svg').dblclick({ position: { x: 5, y: 5 } });
     await expect(block).toHaveClass(/editing/);
   });
+  test('state diagram: rename a state, add the next one, text on a transition', async ({ page }) => {
+    const block = await addDiagram(page, 'State diagram');
+    const bar = block.locator('.dg-bar');
+
+    await svgText(block, 'Rejected').dblclick();
+    await expect(bar.locator('.dg-text')).toBeFocused();
+    await bar.locator('.dg-text').fill('Declined');
+    await bar.locator('.dg-text').press('Enter');
+    await expect.poll(() => code(block)).toContain('Proposed --> Declined');
+    await expect(svgText(block, 'Declined')).toBeVisible();
+
+    await svgText(block, 'Superseded').click();
+    await bar.getByRole('button', { name: '+ Next state' }).click();
+    await expect(bar.locator('.dg-text')).toBeFocused();
+    await page.keyboard.type('Archived');
+    await page.keyboard.press('Enter');
+    await expect.poll(() => code(block)).toContain('Superseded --> Archived');
+
+    await svgText(block, 'board').click(); // "board agrees" may wrap
+    await bar.locator('.dg-text').fill('vote passes');
+    await bar.locator('.dg-text').press('Enter');
+    await expect.poll(() => code(block)).toContain('Proposed --> Accepted: vote passes');
+  });
+
+  test('entity relationship: rename, add an attribute, change how many', async ({ page }) => {
+    const block = await addDiagram(page, 'Entity relationship');
+    const bar = block.locator('.dg-bar');
+
+    await svgText(block, 'CUSTOMER').dblclick();
+    await bar.locator('.dg-text').fill('Buyer');
+    await bar.locator('.dg-text').press('Enter');
+    await expect.poll(() => code(block)).toContain('Buyer ||--o{ ORDER : places');
+
+    await svgText(block, 'PRODUCT').click();
+    await bar.getByRole('button', { name: '+ Attribute' }).click();
+    await expect.poll(() => code(block)).toMatch(/PRODUCT \{\n\s+string new_attribute\n\s+\}/);
+
+    await svgText(block, 'places').click();
+    await bar.getByLabel('How many ORDER').selectOption({ label: 'ORDER: one or more' });
+    await expect.poll(() => code(block)).toContain('Buyer ||--|{ ORDER : places');
+  });
+
+  test('C4: describe an element, change and flip a relation', async ({ page }) => {
+    const block = await addDiagram(page, 'C4 container');
+    const bar = block.locator('.dg-bar');
+
+    await svgText(block, 'Orders DB').click();
+    await bar.getByLabel('Description').fill('All orders');
+    await bar.getByLabel('Description').press('Enter');
+    await expect.poll(() => code(block)).toContain('ContainerDb(db, "Orders DB", "PostgreSQL", "All orders")');
+
+    await svgText(block, 'Calls').click();
+    await bar.getByLabel('Text on the relation').fill('Sends orders');
+    await bar.getByLabel('Text on the relation').press('Enter');
+    await expect.poll(() => code(block)).toContain('Rel(web, api, "Sends orders", "JSON/HTTPS")');
+
+    await svgText(block, 'Sends').click();
+    await bar.getByRole('button', { name: '⇄ Flip' }).click();
+    await expect.poll(() => code(block)).toContain('Rel(api, web, "Sends orders", "JSON/HTTPS")');
+  });
 });
