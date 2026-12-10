@@ -9,6 +9,7 @@ import {
   moveTableColumn, moveTableRow, selectedRect, TableMap,
 } from 'prosemirror-tables';
 import { todayIso } from '../../lib/dates';
+import { DIAGRAMS } from '../mermaid';
 import { markdownFragment } from './markdown';
 import { richSchema as S } from './schema';
 
@@ -324,8 +325,6 @@ const nodesOf = (f: Fragment) => { const out: Node[] = []; f.forEach((n) => out.
 const SNIPPETS: Record<string, string> = {
   toc: '[[_TOC_]]', footnote: 'Text with a footnote[^1].\n\n[^1]: The footnote.',
 };
-const MERMAID = 'graph LR\n  A[Start] --> B[Next step]\n  B --> C{Decision}\n  C -->|Yes| D[Done]\n  C -->|No| B';
-
 /** The toolbar's command ids (shared with the Markdown editor) mapped to rich text commands. */
 export const RICH_COMMANDS: Record<string, Command> = {
   undo, redo,
@@ -333,7 +332,8 @@ export const RICH_COMMANDS: Record<string, Command> = {
   ul: toggleList('ul'), ol: toggleList('ol'), task: toggleList('task'), quote: toggleQuote,
   indent: sinkListItem(S.nodes.list_item), outdent: liftListItem(S.nodes.list_item),
   hr: insertHr, codeblock: codeBlock(''), table3: insertTable(3, 2),
-  mermaid: (s, d) => insertBlocks(s, d, [S.nodes.code_block.create({ language: 'mermaid' }, S.text(MERMAID))]),
+  // A new diagram opens with its code beside the drawing (the cursor is in the code).
+  ...Object.fromEntries(DIAGRAMS.map((t) => [t.id, ((s, d) => insertBlocks(s, d, [S.nodes.code_block.create({ language: 'mermaid' }, S.text(t.src))], 'end')) as Command])),
   date: (s, d) => insertText(todayIso())(s, d),
   mention: insertText('@'), issue: insertText('#'),
   h0: setHeading(0), h1: setHeading(1), h2: setHeading(2), h3: setHeading(3), h4: setHeading(4), h5: setHeading(5), h6: setHeading(6),

@@ -8,6 +8,7 @@
  */
 import DOMPurify from 'dompurify';
 import { isDark } from '../lib/theme';
+import { explainError } from './mermaid';
 
 type Mermaid = (typeof import('mermaid'))['default'];
 
@@ -53,6 +54,14 @@ export function renderDiagrams(root: HTMLElement | null) {
   });
 }
 
+/** The error under a diagram: "Can't draw this diagram. Line 7: …". The block gets `data-error-line` and fires `diagram-error`. */
+function fail(block: HTMLElement, svg: string, e: unknown, src: string) {
+  const { line, text } = explainError(String((e as Error)?.message ?? e), src);
+  show(block, svg, svg ? 'stale' : 'error', `Can't draw this diagram. ${line ? `Line ${line}: ${text}` : text.charAt(0).toUpperCase() + text.slice(1)}${/[.…]$/.test(text) ? '' : '.'}`);
+  if (line) block.dataset.errorLine = String(line);
+  block.dispatchEvent(new CustomEvent('diagram-error', { bubbles: true, detail: { line, text } }));
+}
+
 function show(block: HTMLElement, svg: string, state = 'done', error = '') {
   const out = block.querySelector('.diagram-out');
   if (!out) return;
@@ -86,8 +95,7 @@ async function draw(root: HTMLElement, block: HTMLElement, n: number, src: strin
   try {
     await mermaid.parse(src);
   } catch (e) {
-    const msg = String((e as Error)?.message ?? e).split('\n')[0] || 'Syntax error';
-    show(block, last[n] ?? '', last[n] ? 'stale' : 'error', `Can't draw this diagram: ${msg}`);
+    fail(block, last[n] ?? '', e, src);
     return;
   }
   const id = `arch-mermaid-${++seq}`;
@@ -95,7 +103,7 @@ async function draw(root: HTMLElement, block: HTMLElement, n: number, src: strin
   try {
     svg = (await mermaid.render(id, src)).svg;
   } catch (e) {
-    show(block, last[n] ?? '', last[n] ? 'stale' : 'error', `Can't draw this diagram: ${String((e as Error)?.message ?? e).split('\n')[0]}`);
+    fail(block, last[n] ?? '', e, src);
     return;
   } finally {
     // Mermaid draws in a scratch element on the page; drop it if it's left behind (before our copy, with the same id, goes in).

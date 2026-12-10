@@ -4,6 +4,7 @@ import { syntaxTree } from '@codemirror/language';
 import type { EditorView } from '@codemirror/view';
 import { addDays, fromIso, resolveDate } from '../lib/dates';
 import { COMMANDS, type CommandId } from './commands';
+import { DIAGRAMS } from './mermaid';
 
 export interface Person { username: string; name: string; hint?: string }
 export interface ItemRef { iid: number; title: string; kind: string; open: boolean }
@@ -52,7 +53,7 @@ export const SLASH: Slash[] = [
   { id: 'hr', label: 'Divider', detail: 'Horizontal rule', group: 'Blocks' }, { id: 'details', label: 'Collapsible section', detail: 'Hidden until expanded', group: 'Blocks' },
   { id: 'note', label: 'Note', detail: 'Blue callout', group: 'Blocks' }, { id: 'warning', label: 'Warning', detail: 'Amber callout', group: 'Blocks' },
   { id: 'tip', label: 'Tip', detail: 'Green callout', group: 'Blocks' }, { id: 'caution', label: 'Caution', detail: 'Red callout', group: 'Blocks' },
-  { id: 'mermaid', label: 'Flowchart', detail: 'Mermaid diagram', group: 'Blocks', modes: ['description', 'standard'] },
+  ...DIAGRAMS.map((d): Slash => ({ id: d.id, label: d.label, detail: d.hint, group: 'Diagrams', modes: ['description', 'standard'] })),
   { id: 'date', label: "Today's date", detail: 'YYYY-MM-DD', group: 'Text' },
 ];
 export const slashFor = (mode: EditorMode) => SLASH.filter((s) => !s.modes || s.modes.includes(mode));
@@ -74,7 +75,7 @@ const replace = (view: EditorView, from: number, to: number, text: string) =>
 
 const OPEN = { name: 'Open', rank: 0 }, CLOSED = { name: 'Closed', rank: 1 };
 const ATTENDEES = { name: 'In the room', rank: 0 }, PEOPLE = { name: 'People', rank: 1 };
-const GROUPS = ['Arch', 'Standard', 'Links', 'Text', 'Blocks'];
+const GROUPS = ['Arch', 'Standard', 'Links', 'Text', 'Blocks', 'Diagrams'];
 const KIND_ICON: Record<string, string> = { action: '☐', decision: '◆', meeting: '☰', adoption: '▤' };
 
 export function archCompletions(data: CompletionData): CompletionSource {
