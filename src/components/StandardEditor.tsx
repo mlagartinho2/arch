@@ -302,6 +302,7 @@ export function StandardEditor({
           <MarkdownEditor
             ref={editor}
             id="std-body"
+            absoluteUploads
             initial={body}
             onChange={setBody}
             completions={completions}

@@ -20,7 +20,8 @@ import { renderDiagrams } from '../diagrams';
 import { editDrawio, isDrawioLink } from '../drawio';
 import { uploadHost, uploadRef, uploadUrl } from '../uploads';
 import { DIAGRAMS, diagramKind } from '../mermaid';
-import { alertInline, CODE_LANGS } from '../parts';
+import { CODE_LANGS } from '../parts';
+import { alertInline, filesToUpload, uploadFileAsMarkdown, uploadName } from '../paste';
 import type { ArchKnowledge } from '../setup';
 import { CALLOUTS, codeBlock, exitBlock, exitBox, insertSection, insertTable, liftListItem, normalizeTables, RICH_COMMANDS, setHeading, sinkListItem, summaryEnter, TABLE_OPS, tableTab, toggleList, toggleQuote, type RichTableOp } from './commands';
 import { markdownFragment, parseMarkdown, serializeMarkdown, type RichSource } from './markdown';
@@ -133,6 +134,37 @@ class ListItemView implements NodeView {
 
 const CALLOUT_LABEL: Record<string, string> = { note: 'ⓘ Note', tip: '✦ Tip', important: '❖ Important', warning: '⚠ Warning', caution: '⛔ Caution' };
 
+/* ---------- paste or drop files: uploaded, then linked where they landed (L22) ---------- */
+
+function uploadFiles(view: EditorView, files: File[], at: number | null, absolute: boolean) {
+  const holders = files.map((f) => S.nodes.image.create({ src: '', alt: `Uploading ${uploadName(f)}…` }));
+  let tr = view.state.tr;
+  if (at !== null) tr = tr.setSelection(TextSelection.near(tr.doc.resolve(at)));
+  tr = tr.replaceSelectionWith(holders[0], false);
+  for (const h of holders.slice(1)) tr = tr.insert(tr.selection.to, [S.nodes.hard_break.create(), h]);
+  view.dispatch(tr.scrollIntoView());
+  files.forEach((f, i) => {
+    const alt = holders[i].attrs.alt;
+    const done = (r: { url: string; image: boolean; name: string } | null) => {
+      if (view.isDestroyed) return;
+      let pos: number | undefined;
+      view.state.doc.descendants((n, p) => {
+        if (pos === undefined && n.type === S.nodes.image && !n.attrs.src && n.attrs.alt === alt) pos = p;
+        return pos === undefined;
+      });
+      if (pos === undefined) return; // removed meanwhile
+      const node = view.state.doc.nodeAt(pos)!;
+      const tr2 = !r
+        ? view.state.tr.delete(pos, pos + node.nodeSize)
+        : r.image
+          ? view.state.tr.setNodeMarkup(pos, undefined, { ...node.attrs, src: r.url, alt: r.name.replace(/\.[a-z0-9]+$/i, '') })
+          : view.state.tr.replaceWith(pos, pos + node.nodeSize, S.text(r.name, [S.marks.link.create({ href: r.url })]));
+      view.dispatch(tr2);
+    };
+    uploadFileAsMarkdown(f, absolute).then(done, (e: Error) => { done(null); alertInline(`Couldn't upload ${f.name || 'the file'}: ${e.message}`, 6000); });
+  });
+}
+
 /* ---------- images: uploads shown with the token; draw.io drawings get an Edit button ---------- */
 
 /** Opens a draw.io drawing in the editor and puts the saved one in place of the old image. */
@@ -157,6 +189,13 @@ class ImageView implements NodeView {
     if (node.attrs.title) this.img.title = node.attrs.title;
     this.dom.append(this.img);
     const src: string = node.attrs.src;
+    if (!src && /^Uploading /.test(node.attrs.alt)) {
+      // A pasted or dropped file on its way to GitLab.
+      this.img.remove();
+      this.dom.classList.add('rich-uploading');
+      this.dom.textContent = node.attrs.alt;
+      return;
+    }
     const ref = uploadRef(src, uploadHost()?.baseUrl);
     if (ref) {
       this.img.className = 'upload';
@@ -666,6 +705,20 @@ const RichEditor = forwardRef<RichHandle, Props>(function RichEditor(p, ref) {
         spellcheck: 'true',
       }),
       transformPastedHTML: cleanHtml,
+      handlePaste: (vw, e) => {
+        const files = filesToUpload(e.clipboardData, true);
+        if (!files.length) return false;
+        uploadFiles(vw, files, null, latest.current.data.mode === 'standard');
+        return true;
+      },
+      handleDrop: (vw, e) => {
+        const files = filesToUpload((e as DragEvent).dataTransfer, false);
+        if (!files.length) return false;
+        e.preventDefault();
+        const at = vw.posAtCoords({ left: (e as DragEvent).clientX, top: (e as DragEvent).clientY })?.pos ?? null;
+        uploadFiles(vw, files, at, latest.current.data.mode === 'standard');
+        return true;
+      },
       clipboardTextParser: (text, _ctx, plain) => {
         const table = tsvTable(text);
         if (table) return new Slice(Fragment.from(table), 0, 0);
