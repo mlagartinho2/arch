@@ -1,10 +1,13 @@
 /**
- * Click to edit a Mermaid flowchart or sequence diagram on its drawing, in rich text (step two of the
+ * Click to edit a Mermaid flowchart, sequence, state, ER or C4 diagram on its drawing, in rich text (step two of the
  * Mermaid work). A click on a box, an arrow, a participant or a message selects it and opens a small bar;
  * a double-click goes straight to its text. Every action changes the Mermaid code through mermaidEdit.ts,
  * and Mermaid draws it again: there is no free dragging, Mermaid does the layout.
  */
 import {
+  addAttribute, addC4Rel, addNextState, addRelation, c4Element, c4Rel, CARDINALITY, cardinalityIndex, connectStates, deleteC4Element, deleteC4Rel, deleteEntity,
+  deleteRelation, deleteState, deleteTransition, flipC4Rel, flipTransition, parseC4, parseEr, parseState, renameEntity, renameState, setC4Element, setC4RelLabel,
+  setC4RelTechn, setCardinality, setRelationLabel, setTransitionLabel, stateLabel, type EditableType,
   addMessage, addNextStep, addParticipant, connect, deleteEdge, deleteMessage, deleteNode, deleteParticipant, diagramType, findEdge, flipEdge, flipMessage,
   flowNode, parseSequence, participant, renameNode, renameParticipant, setEdgeLabel, setEdgeStyle, setMessageText, setShape, SHAPES, toggleReply,
   type EdgeStyle, type FlowShape,
@@ -15,10 +18,54 @@ export type DiagramTarget =
   | { kind: 'node'; id: string }
   | { kind: 'edge'; id: string }
   | { kind: 'actor'; id: string }
-  | { kind: 'message'; index: number };
+  | { kind: 'message'; index: number }
+  | { kind: 'state'; id: string }
+  | { kind: 'transition'; index: number }
+  | { kind: 'entity'; id: string }
+  | { kind: 'relation'; index: number }
+  | { kind: 'c4el'; id: string }
+  | { kind: 'c4rel'; index: number };
+
+/** A C4 diagram's relation lines, in the order of the Rel lines (each line or path, then its texts). */
+const c4RelLines = (svg: SVGSVGElement) =>
+  [...svg.querySelectorAll('line, path')].filter((e) => !e.closest('g.node, defs, marker') && !e.classList.contains('dg-hit') && e.parentElement?.querySelector(':scope > text'));
+const nodeId = (g: Element, kind: string) => g.id.match(new RegExp(`-${kind}-(.+)-\\d+$`))?.[1];
 
 /** What was clicked in a drawn diagram, if it is something Arch can edit. */
-export function targetOf(el: Element, svg: SVGSVGElement): DiagramTarget | null {
+export function targetOf(el0: Element, svg: SVGSVGElement, type: EditableType | null = 'flowchart'): DiagramTarget | null {
+  // A wide, invisible click area stands for the arrow it follows.
+  const el = el0.hasAttribute('data-edge-hit') ? el0.previousElementSibling ?? el0 : el0;
+  if (type === 'state') {
+    const g = el.closest('g.node');
+    const id = g && nodeId(g, 'state');
+    if (id) return id.startsWith('root_') ? null : { kind: 'state', id };
+    const e = el.closest('path.transition') ?? el.closest('g.edgeLabel')?.querySelector('[data-id]');
+    const m = e?.getAttribute('data-id')?.match(/^edge(\d+)$/);
+    return m ? { kind: 'transition', index: Number(m[1]) } : null;
+  }
+  if (type === 'er') {
+    const g = el.closest('g.node');
+    const id = g && nodeId(g, 'entity');
+    if (id) return { kind: 'entity', id };
+    const e = el.closest('path.relationshipLine') ?? el.closest('g.edgeLabel')?.querySelector('[data-id]');
+    const m = e?.getAttribute('data-id')?.match(/_(\d+)$/);
+    return m ? { kind: 'relation', index: Number(m[1]) } : null;
+  }
+  if (type === 'c4') {
+    const g = el.closest('g.c4-shape');
+    if (g?.id && svg.id && g.id.startsWith(`${svg.id}-`)) return { kind: 'c4el', id: g.id.slice(svg.id.length + 1) };
+    if (el.closest('g.node')) return null;
+    const rels = c4RelLines(svg);
+    if (el.tagName === 'line' || el.tagName === 'path') { const i = rels.indexOf(el); return i >= 0 ? { kind: 'c4rel', index: i } : null; }
+    if (el.closest('text')) {
+      // A relation's texts follow its line.
+      let p: Element | null = el.closest('text');
+      while (p && !rels.includes(p)) p = p.previousElementSibling;
+      const i = p ? rels.indexOf(p) : -1;
+      return i >= 0 ? { kind: 'c4rel', index: i } : null;
+    }
+    return null;
+  }
   const node = el.closest('g.node');
   if (node) {
     const m = node.id.match(/-flowchart-(.+)-\d+$/);
@@ -43,6 +90,12 @@ function elementsOf(t: DiagramTarget, svg: SVGSVGElement): Element[] {
   if (t.kind === 'node') return [...svg.querySelectorAll('g.node')].filter((g) => g.id.match(/-flowchart-(.+)-\d+$/)?.[1] === t.id);
   if (t.kind === 'edge') return [...svg.querySelectorAll(`path.flowchart-link[data-id="${CSS.escape(t.id)}"]`)];
   if (t.kind === 'actor') return [...svg.querySelectorAll(`rect.actor[name="${CSS.escape(t.id)}"]`)].slice(0, 1);
+  if (t.kind === 'state') return [...svg.querySelectorAll('g.node')].filter((g) => nodeId(g, 'state') === t.id);
+  if (t.kind === 'transition') return [...svg.querySelectorAll(`path.transition[data-id="edge${t.index}"]`)];
+  if (t.kind === 'entity') return [...svg.querySelectorAll('g.node')].filter((g) => nodeId(g, 'entity') === t.id);
+  if (t.kind === 'relation') return [...svg.querySelectorAll('path.relationshipLine')].filter((p) => p.getAttribute('data-id')?.endsWith(`_${t.index}`));
+  if (t.kind === 'c4el') return [...svg.querySelectorAll('g.c4-shape')].filter((g) => g.id === `${svg.id}-${t.id}`);
+  if (t.kind === 'c4rel') return [c4RelLines(svg)[t.index]].filter(Boolean) as Element[];
   return [svg.querySelectorAll('text.messageText')[t.index]].filter(Boolean) as Element[];
 }
 
@@ -61,7 +114,8 @@ export function diagramEditing(host: HTMLElement, o: Options) {
   let selected: DiagramTarget | null = null;
   /** After an add, the new thing is selected (and its text focused) once it is drawn. */
   let pending: { target: DiagramTarget; rename: boolean } | null = null;
-  let connecting: string | null = null;
+  /** "Connect to…": the box or state the arrow starts from. */
+  let connecting: { from: string; kind: 'node' | 'state' } | null = null;
   let bar: HTMLElement | null = null;
   const svg = () => host.querySelector<SVGSVGElement>('.diagram-out svg');
   const type = () => diagramType(o.src());
@@ -149,7 +203,7 @@ export function diagramEditing(host: HTMLElement, o: Options) {
         select('Shape', SHAPES.map((x) => [x.id, x.label]), n.shape, (v) => run(() => setShape(o.src(), t.id, v as FlowShape))),
         btn('+ Next step', 'Add a step after this one', () => { const r = addNextStep(o.src(), t.id); run(() => r.src, { kind: 'node', id: r.id }, true); }),
         btn('Connect to…', 'Then click the box the arrow goes to', () => {
-          connecting = t.id;
+          connecting = { from: t.id, kind: 'node' };
           host.classList.add('dg-connecting');
           bar!.replaceChildren(Object.assign(document.createElement('span'), { className: 'small', textContent: 'Click the box the arrow goes to (Esc cancels)' }), btn('Cancel', 'Cancel', close));
         }),
@@ -178,6 +232,83 @@ export function diagramEditing(host: HTMLElement, o: Options) {
         btn('+ Participant', 'Add a participant', () => { const r = addParticipant(o.src()); run(() => r.src, { kind: 'actor', id: r.id }, true); }),
         btn('Delete', 'Delete this participant and its messages', () => run(() => deleteParticipant(o.src(), t.id)), 'ghost xs dg-del'),
       );
+    } else if (t.kind === 'state') {
+      text = textBox(stateLabel(src, t.id), 'Name of the state', (v) => run(() => renameState(o.src(), t.id, v)));
+      bar.append(
+        text,
+        btn('+ Next state', 'Add a state after this one', () => { const r = addNextState(o.src(), t.id); run(() => r.src, { kind: 'state', id: r.id }, true); }),
+        btn('Connect to…', 'Then click the state the transition goes to', () => {
+          connecting = { from: t.id, kind: 'state' };
+          host.classList.add('dg-connecting');
+          bar!.replaceChildren(Object.assign(document.createElement('span'), { className: 'small', textContent: 'Click the state it goes to (Esc cancels)' }), btn('Cancel', 'Cancel', close));
+        }),
+        btn('Delete', 'Delete this state and its transitions', () => run(() => deleteState(o.src(), t.id)), 'ghost xs dg-del'),
+      );
+    } else if (t.kind === 'transition') {
+      const tr = parseState(src).transitions[t.index];
+      if (!tr) return close();
+      text = textBox(tr.label, 'Text on the transition', (v) => run(() => setTransitionLabel(o.src(), t.index, v)));
+      bar.append(
+        text,
+        btn('⇄ Flip', 'Point the transition the other way', () => run(() => flipTransition(o.src(), t.index))),
+        btn('Delete', 'Delete this transition', () => run(() => deleteTransition(o.src(), t.index)), 'ghost xs dg-del'),
+      );
+    } else if (t.kind === 'entity') {
+      const others = parseEr(src).entities.filter((x) => x !== t.id);
+      text = textBox(t.id, 'Name of the entity', (v) => run(() => renameEntity(o.src(), t.id, v)));
+      bar.append(
+        text,
+        btn('+ Attribute', 'Add an attribute (type and name)', () => run(() => addAttribute(o.src(), t.id), { kind: 'entity', id: t.id })),
+        ...(others.length
+          ? [select('Add a relationship to…', [['', '+ Relationship to…'], ...others.map((x): [string, string] => [x, x])], '', (to) => to && run(() => addRelation(o.src(), t.id, to), { kind: 'relation', index: parseEr(o.src()).relations.length }, true))]
+          : []),
+        btn('Delete', 'Delete this entity and its relationships', () => run(() => deleteEntity(o.src(), t.id)), 'ghost xs dg-del'),
+      );
+    } else if (t.kind === 'relation') {
+      const r = parseEr(src).relations[t.index];
+      if (!r) return close();
+      const many = CARDINALITY.map((c, i): [string, string] => [String(i), c.label]);
+      text = textBox(r.label, 'Text on the relationship', (v) => run(() => setRelationLabel(o.src(), t.index, v)));
+      bar.append(
+        text,
+        select(`How many ${r.a}`, many.map(([v, l]) => [v, `${r.a}: ${l}`]), String(cardinalityIndex(r.left)), (v) => run(() => setCardinality(o.src(), t.index, 'a', Number(v)), { kind: 'relation', index: t.index })),
+        select(`How many ${r.b}`, many.map(([v, l]) => [v, `${r.b}: ${l}`]), String(cardinalityIndex(r.right)), (v) => run(() => setCardinality(o.src(), t.index, 'b', Number(v)), { kind: 'relation', index: t.index })),
+        btn('Delete', 'Delete this relationship', () => run(() => deleteRelation(o.src(), t.index)), 'ghost xs dg-del'),
+      );
+    } else if (t.kind === 'c4el') {
+      const el = c4Element(src, t.id);
+      if (!el) return close();
+      const others = parseC4(src).elements.filter((x) => x.args[0] !== t.id);
+      // Enter in any field saves all of them.
+      const save = () => run(() => {
+        let out = setC4Element(o.src(), t.id, 'label', text.value);
+        if (techn) out = setC4Element(out, t.id, 'techn', techn.value);
+        return setC4Element(out, t.id, 'descr', descr.value);
+      });
+      text = textBox(el.label, 'Name', save);
+      const techn = el.techn !== undefined ? textBox(el.techn, 'Technology', save) : null;
+      const descr = textBox(el.descr, 'Description', save);
+      bar.append(
+        text,
+        ...(techn ? [techn] : []),
+        descr,
+        ...(others.length
+          ? [select('Add a relation to…', [['', '+ Relation to…'], ...others.map((x): [string, string] => [x.args[0], x.args[1] ?? x.args[0]])], '', (to) => to && run(() => addC4Rel(o.src(), t.id, to), { kind: 'c4rel', index: parseC4(o.src()).rels.length }, true))]
+          : []),
+        btn('Delete', 'Delete this element and its relations', () => run(() => deleteC4Element(o.src(), t.id)), 'ghost xs dg-del'),
+      );
+    } else if (t.kind === 'c4rel') {
+      const r = c4Rel(src, t.index);
+      if (!r) return close();
+      const save = () => run(() => setC4RelTechn(setC4RelLabel(o.src(), t.index, text.value), t.index, techn.value));
+      text = textBox(r.label, 'Text on the relation', save);
+      const techn = textBox(r.techn, 'Technology', save);
+      bar.append(
+        text,
+        techn,
+        btn('⇄ Flip', 'Point the relation the other way', () => run(() => flipC4Rel(o.src(), t.index))),
+        btn('Delete', 'Delete this relation', () => run(() => deleteC4Rel(o.src(), t.index)), 'ghost xs dg-del'),
+      );
     } else {
       const m = parseSequence(src).messages[t.index];
       if (!m) return close();
@@ -201,10 +332,11 @@ export function diagramEditing(host: HTMLElement, o: Options) {
   const onClick = (e: MouseEvent) => {
     const s = svg();
     if (!s || !type() || (bar && bar.contains(e.target as Node))) return;
-    const t = targetOf(e.target as Element, s);
+    const t = targetOf(e.target as Element, s, type());
     if (connecting) {
       e.stopPropagation();
-      if (t?.kind === 'node' && t.id !== connecting) { const from = connecting; run(() => connect(o.src(), from, t.id)); }
+      const c = connecting;
+      if (t?.kind === c.kind && t.id !== c.from) run(() => (c.kind === 'node' ? connect(o.src(), c.from, t.id) : connectStates(o.src(), c.from, t.id)));
       return;
     }
     if (t) { e.stopPropagation(); open(t); } else close();
@@ -212,7 +344,7 @@ export function diagramEditing(host: HTMLElement, o: Options) {
   const onDbl = (e: MouseEvent) => {
     const s = svg();
     if (!s || !type()) return;
-    const t = targetOf(e.target as Element, s);
+    const t = targetOf(e.target as Element, s, type());
     if (!t) return; // the block's own double-click opens the code
     e.stopPropagation();
     open(t, true);
@@ -230,7 +362,9 @@ export function diagramEditing(host: HTMLElement, o: Options) {
       const s = svg();
       if (!s || !type()) return;
       host.classList.add('dg-clickable');
-      for (const p of s.querySelectorAll<SVGPathElement>('path.flowchart-link')) {
+      const t = type();
+      const lines = t === 'c4' ? c4RelLines(s) : [...s.querySelectorAll<SVGPathElement>('path.flowchart-link, path.transition, path.relationshipLine')];
+      for (const p of lines) {
         const hit = p.cloneNode() as SVGPathElement;
         hit.removeAttribute('id');
         hit.removeAttribute('marker-end');
