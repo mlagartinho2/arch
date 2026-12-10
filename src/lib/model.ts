@@ -23,6 +23,29 @@ export const LABEL_DEFS: { name: string; color: string; description: string }[] 
   { name: LABELS.campaignTeam, color: '#e67e22', description: "Arch: one team's part of a campaign" },
 ];
 
+/** Colours for labels Arch adds as it goes: a domain it leads, a related domain, a campaign's severity. */
+export const LABEL_COLORS = {
+  topicLead: '#0e7c86',
+  topicRelated: '#8fc9cd',
+  severity: { critical: '#b60205', high: '#e4572e', medium: '#f0ad4e', low: '#7a8b99' } as Record<string, string>,
+} as const;
+
+/**
+ * How to create a label Arch uses (L26): its own `fu::*` labels, `topic::<id>` (lead domain), `topic:<id>`
+ * (related domain) and `severity::<level>`. Null for anything else (GitLab then creates it with its default colour).
+ */
+export function labelDef(name: string): { name: string; color: string; description: string } | null {
+  const own = LABEL_DEFS.find((d) => d.name === name);
+  if (own) return own;
+  let m = name.match(/^topic::(.+)$/);
+  if (m) return { name, color: LABEL_COLORS.topicLead, description: `Arch: the domain that leads this (${m[1]})` };
+  m = name.match(/^topic:([^:].*)$/);
+  if (m) return { name, color: LABEL_COLORS.topicRelated, description: `Arch: a related domain (${m[1]})` };
+  m = name.match(/^severity::(.+)$/);
+  if (m && LABEL_COLORS.severity[m[1]]) return { name, color: LABEL_COLORS.severity[m[1]], description: `Arch: campaign severity ${m[1]}` };
+  return null;
+}
+
 export type Kind = 'action' | 'decision' | 'meeting' | 'adoption' | 'campaign';
 
 /** An adoption issue: one team adopting one version of one standard. */

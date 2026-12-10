@@ -3,7 +3,7 @@ import { GitLab } from '../src/lib/gitlab';
 import { Service } from '../src/lib/service';
 import { DEMO_TOPICS_YML, createFakeGitLab, seedDb } from '../src/lib/demo';
 import { demoSettings } from '../src/lib/settings';
-import { toItem, type Item } from '../src/lib/model';
+import { LABEL_COLORS, labelDef, toItem, type Item } from '../src/lib/model';
 import {
   campaignView,
   contactFor,
@@ -161,6 +161,30 @@ describe('topics against the demo data', () => {
     expect(na.open).toBe(false);
     const notes = fake.db.notes[`11:${cards.iid}`];
     expect(notes.some((n) => n.body === '➖ Not affected: no Node services')).toBe(true);
+  });
+
+  it('creates new domain and severity labels with their own colours (L26)', async () => {
+    const { svc, fake } = await setup();
+    const colors = () => fake.db.labelColors ?? {};
+    const t = svc.topics;
+    await svc.createCampaign({
+      title: 'Rotate secrets',
+      severity: 'critical',
+      due: '2026-12-10',
+      topics: { lead: 'vulnerabilities', related: ['react'] },
+      leadPerson: 'marco',
+      text: 'Rotate them',
+      teams: [{ team: t.teams.find((x) => x.name === 'Cards')!, contact: 'anna.keller' }],
+    });
+    expect(colors()['11:topic::vulnerabilities']).toBe(LABEL_COLORS.topicLead);
+    expect(colors()['11:topic:react']).toBe(LABEL_COLORS.topicRelated);
+    expect(colors()['11:severity::critical']).toBe(LABEL_COLORS.severity.critical);
+    const created = fake.db.labels[11].length;
+    await svc.createCampaign({ title: 'Again', severity: 'critical', due: '2026-12-10', topics: { lead: 'vulnerabilities', related: [] }, leadPerson: 'marco', text: 'x', teams: [] });
+    expect(fake.db.labels[11].length).toBe(created); // known labels aren't created twice
+    expect(labelDef('fu::action')?.color).toBe('#d9534f');
+    expect(labelDef('severity::unknown')).toBeNull();
+    expect(labelDef('team-x')).toBeNull();
   });
 
   it('gives items captured in a topic round the topic', async () => {

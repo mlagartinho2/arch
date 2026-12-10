@@ -4,7 +4,7 @@ import type { GlNote } from '../lib/gitlab';
 import { getMarker, isTrackable, meetingUpdates, UPDATE_LABEL, updateProblem, type Item } from '../lib/model';
 import { parseMeeting } from '../lib/parser';
 import { joinMarkers, splitMarkers } from '../lib/markers';
-import { addDays, daysBetween, fromIso } from '../lib/dates';
+import { addDays, daysBetween, fromIso, pushedDue } from '../lib/dates';
 import { seriesName } from '../lib/prep';
 import { MarkdownEditor, type EditorHandle } from '../editor/MarkdownEditor';
 import { checkMarkdown } from '../editor/checks';
@@ -703,7 +703,7 @@ function Composer({ item, autoFocus, onPosted }: { item: Item; autoFocus: boolea
     const ok = await run(close ? (item.kind === 'adoption' ? 'Commented and marked adopted' : 'Commented and closed') : 'Comment added', async () => {
       if (text.trim()) await svc.addNote(item, text.trim());
       let r: Item | null = null;
-      if (push) r = await svc.setDue(item, addDays(today, 3));
+      if (push) r = await svc.setDue(item, pushedDue(item.due, today));
       if (close) r = await svc.close(r ?? item);
       if (r) upsert(r);
       return true;
@@ -822,7 +822,7 @@ function NudgeBox({ username, value, onChange, onSend }: { username: string; val
           hooks={{ submit: () => latest.current(), save: () => latest.current() }}
         />
       </div>
-      <span className="muted small">Posts a GitLab comment mentioning @{username} and moves the follow-up to +3 days. {MOD}+Enter sends.</span>
+      <span className="muted small">Posts a GitLab comment mentioning @{username} and moves the follow-up 3 days on (from its date, if that is still ahead). {MOD}+Enter sends.</span>
       <button type="button" className="primary sm" id="nudge-send" disabled={!value.trim()} onClick={() => latest.current()}>
         Nudge
       </button>

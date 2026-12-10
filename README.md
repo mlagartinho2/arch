@@ -29,7 +29,7 @@ The token is stored only in this browser's localStorage and is sent only to your
 
 ### Try it on a free GitLab.com account
 
-`scripts/seed-test-gitlab.mjs` builds a small, made-up test setup in a group of yours: a `follow-ups` project, a `standards` project with `topics.yml` and two standards, and three team subgroups with two components each (`pom.xml` / `build.gradle.kts`). Everyone in `topics.yml` is you. Running it again changes nothing that is already there.
+`scripts/seed-test-gitlab.mjs` builds a small, made-up test setup in a group of yours: a `follow-ups` project, a `standards` project with `topics.yml` and two standards, and three team subgroups with two components each (`pom.xml` / `build.gradle.kts`). Everyone in `topics.yml` is you. Running it again changes nothing that is already there. It also adds a late action and a late Cards issue in a Java campaign, so **Remind** (Domains ▸ matrix, Cards × Java) and **Nudge** show. Nudge is only offered on actions someone else owns: add `--member <username>` with another existing GitLab account (a second account of yours, say) and the late issues are assigned to it. That account is added to the follow-ups project as a Developer, and GitLab emails it.
 
 1. On gitlab.com, create a private group (GitLab.com doesn't let the API create top-level groups), e.g. `arch-pilot-<you>`.
 2. Create a personal access token with the `api` scope (User settings → Access tokens), with a short expiry.
@@ -190,7 +190,7 @@ The navigation has **+ Notes** (`n`) and **Prepare** (`p`) at the top, then thre
 - **Focus**: what's overdue, due today and due in the next 7 days, plus counters.
 - **My actions**: everything assigned to you, sorted by follow-up date.
 - **Waiting on others**: open items grouped by person. **Copy list** / **Copy full digest** copy markdown you can paste into a 1:1 or a crew-sync agenda.
-  **Nudge** posts a comment that @-mentions the assignee, so GitLab notifies them, and moves the follow-up date to +3 days.
+  **Nudge** posts a comment that @-mentions the assignee, so GitLab notifies them, and moves the follow-up date 3 days on, counted from today or from the current date if that is later.
 - **Standards**: the catalog by category, with search. See below.
 - **Decision log**: searchable, grouped by month.
 - **Meetings**: each meeting with its outcomes, the items it updated, and how many are still open.

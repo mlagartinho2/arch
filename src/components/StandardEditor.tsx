@@ -104,6 +104,13 @@ export function StandardEditor({
   const owner = meta.owner.replace(/^@/, '').trim();
   const ownerBad = Boolean(owner && unknown.has(owner.toLowerCase()));
   const exists = !entry && id && catalog.catalog && (catalog.catalog.entries.some((e) => e.doc.meta.id === id) || catalog.catalog.newProposals.some((p) => p.id === id));
+  const checks = useMemo(() => checkStandard(body), [body]);
+  // Placeholders block the merge request (L25), unless the published version already had that line.
+  const placeholders = useMemo(() => {
+    const before = new Set((entry?.doc.body ?? '').split('\n'));
+    const lines = body.split('\n');
+    return checks.filter((c) => c.message.startsWith('Template placeholder') && !before.has(lines[c.line])).map((c) => c.line + 1);
+  }, [checks, body, entry]);
   const problems = [
     !meta.title.trim() && 'Give the standard a title',
     !body.trim() && 'Write the standard',
@@ -111,9 +118,9 @@ export function StandardEditor({
     entry && body === entry.doc.body && meta.title === m!.title && meta.status === m!.status && meta.category === m!.category && meta.tags === m!.tags.join(', ') && owner === (m!.owner ?? '') && 'Nothing has changed yet',
     exists && `A standard with the id “${id}” already exists or is proposed`,
     ownerBad && `@${owner} is not a GitLab user`,
+    placeholders.length > 0 && `Replace the template placeholder “…” (line${placeholders.length > 1 ? 's' : ''} ${placeholders.join(', ')})`,
   ].filter(Boolean) as string[];
 
-  const checks = useMemo(() => checkStandard(body), [body]);
   const errors = checks.filter((c) => c.severity === 'error').length;
   const rendered = useMemo(() => mdRender(body, { tasks: true, item: (i) => byIid.get(i), mrUrl: (n) => mrs.length ? `${catalog.catalog?.project.web_url}/-/merge_requests/${n}` : undefined }), [body, byIid, mrs, catalog.catalog]);
   useScrollSync(editor, preview, view === 'split');

@@ -2,8 +2,8 @@ import { joinMarkers, splitMarkers, toggleTask } from './markers';
 import { GitLab, GitLabError, type GlProject, type GlUser } from './gitlab';
 import { updateNote, type Draft, type UpdateDraft } from './parser';
 import type { Crew, Settings } from './settings';
-import { addToMeetingDescription, LABELS, LABEL_DEFS, setMarker, toItem, type Item } from './model';
-import { addDays, todayIso } from './dates';
+import { addToMeetingDescription, LABELS, LABEL_DEFS, labelDef, setMarker, toItem, type Item } from './model';
+import { addDays, pushedDue, todayIso } from './dates';
 import { StandardsService } from './standardsService';
 import {
   checkLabel,
@@ -111,7 +111,29 @@ export class Service {
     this.me = me;
     this.project = project;
     const existing = new Set((await this.gl.labels(project.id)).map((l) => l.name));
+    this.knownLabels = existing;
     this.missingLabels = LABEL_DEFS.filter((l) => !existing.has(l.name)).map((l) => l.name);
+  }
+
+  /** Labels the follow-ups project has (read at start, then added to). */
+  private knownLabels = new Set<string>();
+
+  /**
+   * Creates the domain and severity labels an issue is about to get, with Arch's colours (L26), so GitLab doesn't
+   * make them with its default blue. Labels that exist keep their colour. Never fails the change itself.
+   */
+  private async labelsReady(labels: string[]) {
+    for (const name of labels) {
+      if (this.knownLabels.has(name)) continue;
+      const def = labelDef(name);
+      if (!def || name.startsWith('fu::')) continue;
+      try {
+        await this.gl.createLabel(this.project.id, def.name, def.color, def.description);
+      } catch {
+        /* it exists already (made elsewhere), or no permission: GitLab still adds the label to the issue */
+      }
+      this.knownLabels.add(name);
+    }
   }
 
   /** Reads topics.yml from the standards repository. Never throws: problems end up in `topics.problems`. */
@@ -242,6 +264,7 @@ export class Service {
     if (meetingIid) description = setMarker(description, 'meeting', String(meetingIid));
     if (topics?.lead || topics?.related.length) labels = [labels, ...topicLabels(topics.lead, topics.related)].join(',');
 
+    await this.labelsReady(labels.split(','));
     let issue = await this.gl.createIssue(pid, { title, description, labels, assignee_ids, due_date });
     if (d.type === 'decision') issue = await this.gl.updateIssue(pid, issue.iid, { state_event: 'close' });
     if (meetingIid) {
@@ -309,6 +332,7 @@ export class Service {
     const topics = topicId ? { lead: topicId, related: [] } : undefined;
     const pid = this.project.id;
     onProgress?.('Creating meeting record…');
+    if (topicId) await this.labelsReady(topicLabels(topicId, []));
     const header = [`**Date:** ${m.date}`, m.attendees ? `**Attendees:** ${m.attendees}` : ''].filter(Boolean).join('  \n');
     const meeting = await this.gl.createIssue(pid, {
       title: `${m.title} (${m.date})`,
@@ -579,7 +603,8 @@ export class Service {
   }
 
   /** Sets the lead topic and the related topics (labels topic::<id> and topic:<id>). */
-  setTopics(it: Item, t: TopicChoice) {
+  async setTopics(it: Item, t: TopicChoice) {
+    await this.labelsReady(topicLabels(t.lead, t.related));
     return this.gl.updateIssue(it.projectId, it.iid, { labels: withTopics(it.labels, t.lead, t.related).join(',') }).then(toItem);
   }
 
@@ -592,6 +617,7 @@ export class Service {
     const labels = topicLabels(c.topics.lead, c.topics.related);
     if (c.severity) labels.push(`severity::${c.severity}`);
     onProgress?.('Creating the campaign…');
+    await this.labelsReady(labels);
     let description = campaignDescription({ text: c.text, severity: c.severity, link: c.link });
     if (c.check) description = setMarker(description, 'check', `${c.check.tech}:${c.check.minimum}`);
     if (c.meetingIid) description = setMarker(`From meeting #${c.meetingIid}\n\n${description}`, 'meeting', String(c.meetingIid));
@@ -678,10 +704,13 @@ export class Service {
     return this.gl.addNote(it.projectId, it.iid, `${who}${message}`.trim());
   }
 
-  /** Comment that @-mentions the assignee, so GitLab notifies them, and push the follow-up date. */
+  /**
+   * Comment that @-mentions the assignee, so GitLab notifies them, and push the follow-up date by `pushDays`
+   * from the later of today and the current date (an action due in two days moves to five, a late one to three).
+   */
   async nudge(it: Item, message: string, pushDays = 3) {
     const who = it.assignee ? `@${it.assignee.username} ` : '';
     await this.gl.addNote(it.projectId, it.iid, `${who}${message}`.trim());
-    return this.setDue(it, addDays(todayIso(), pushDays));
+    return this.setDue(it, pushedDue(it.due, todayIso(), pushDays));
   }
 }

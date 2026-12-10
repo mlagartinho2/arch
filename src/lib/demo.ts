@@ -83,6 +83,8 @@ interface Db {
   wikis: Record<string, WikiPage[]>;
   /** "projectId:secret:filename" → { type, base64 } (project uploads: pasted images, draw.io diagrams) */
   uploads?: Record<string, { type: string; data: string }>;
+  /** "projectId:label" → colour given when the label was created */
+  labelColors?: Record<string, string>;
 }
 
 const BASE = 'https://gitlab.demo.local';
@@ -670,11 +672,13 @@ export function createFakeGitLab(initial?: Db, persist = false) {
     }
     if (sub === '/labels') {
       if (method === 'POST') {
+        if ((db.labels[p.id] ?? []).includes(body.name)) return json({ message: 'Label already exists' }, 409);
         db.labels[p.id] = [...(db.labels[p.id] ?? []), body.name];
+        if (body.color) (db.labelColors ??= {})[`${p.id}:${body.name}`] = body.color;
         save();
-        return json({ name: body.name }, 201);
+        return json({ name: body.name, color: body.color }, 201);
       }
-      return json((db.labels[p.id] ?? []).map((name) => ({ name })));
+      return json((db.labels[p.id] ?? []).map((name) => ({ name, color: db.labelColors?.[`${p.id}:${name}`] })));
     }
     if (sub === '/issues' && method === 'GET') {
       const state = q.get('state') ?? 'all';
