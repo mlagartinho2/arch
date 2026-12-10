@@ -189,6 +189,8 @@ Filter the grid, select components and **Start campaign**: each team gets an iss
 
 The navigation has **+ Notes** (`n`) and **Prepare** (`p`) at the top, then three groups you can fold (Arch remembers which): **Follow-up** (Focus, My actions, Waiting on others), **Meetings** (Meetings, Decision log, Weekly digest) and **Domains** (Portfolio with your domains, Team matrix, Standards). Your domains show how many items are overdue, Team matrix how many teams are late. Hover an entry to see its jump keys: `g f` Focus, `g m` My actions, `g w` Waiting, `g e` Meetings, `g d` Decision log, `g r` Weekly digest, `g o` Portfolio, `g x` Team matrix, `g s` Standards. Click your name at the bottom for **Settings** and the **Theme**: System (follows your computer), Light or Dark; Arch remembers the choice in this browser.
 
+Arch keeps itself up to date while its tab is visible: every 5 minutes it asks GitLab what changed (one small request) and updates the lists, so an action someone closed in GitLab leaves Waiting on its own. Coming back to the tab checks at once, and everything is reloaded every 30 minutes. "Updated 3 min ago" beside ↻ shows when; ↻ still reloads everything at once. Text you are typing is never touched. Settings ▸ **Refresh in the background**: every 5 min, every 15 min or off.
+
 - **Focus**: what's overdue, due today and due in the next 7 days, plus counters.
 - **My actions**: everything assigned to you, sorted by follow-up date.
 - **Waiting on others**: open items grouped by person. **Copy list** / **Copy full digest** copy markdown you can paste into a 1:1 or a crew-sync agenda.
@@ -210,6 +212,7 @@ src/lib/standards.ts          standard documents: front matter, versions, change
 src/lib/standardsService.ts   catalog, merge requests, wiki publishing, adoption cycles
 scripts/sync-standards-wiki.ts   the optional CI wiki sync (npm run build:sync)
 src/lib/digest.ts    the weekly digest
+src/lib/refresh.ts   background refresh: when to check, merging what changed
 src/lib/prep.ts      meeting preparation: series, attendees, agenda
 src/lib/topics.ts    topics.yml, topic labels, team × topic matrix, campaigns
 src/lib/components.ts  component updates: build files, versions, baseline

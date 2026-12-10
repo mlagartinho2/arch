@@ -5,6 +5,7 @@ import type { TopicsConfig } from '../lib/topics';
 import { DEFAULT_CATEGORIES, DEFAULT_DRAWIO_URL, demoSettings, loadRealSettings, wikiTarget, type Category, type Crew, type Settings } from '../lib/settings';
 import { slug } from '../lib/standards';
 import { resetDemo } from '../lib/demo';
+import { DEFAULT_REFRESH_MINUTES, REFRESH_CHOICES } from '../lib/refresh';
 
 function crewsToText(c: Crew[]) {
   return c.map((x) => [x.name, x.handle ?? '', x.lead ? `@${x.lead}` : ''].join(' | ').replace(/(\s\|\s)+$/, '')).join('\n');
@@ -190,6 +191,16 @@ export function SettingsView({ settings, onSave, topics }: { settings: Settings;
       <label className="narrow">
         Weekly digest issue <span className="muted">(its number; the digest is posted there as a comment. Empty = copy only)</span>
         <input id="set-digest-issue" inputMode="numeric" placeholder="e.g. 42" value={s.digestIssue} onChange={set('digestIssue')} />
+      </label>
+      <label className="narrow">
+        Refresh in the background <span className="muted">(while Arch is visible: only what changed in GitLab, and everything every 30 min)</span>
+        <select id="set-refresh" value={s.refreshMinutes ?? DEFAULT_REFRESH_MINUTES} onChange={(e) => setS({ ...s, refreshMinutes: Number(e.target.value) })}>
+          {REFRESH_CHOICES.map((m) => (
+            <option key={m} value={m}>
+              {m ? `Every ${m} min` : 'Off'}
+            </option>
+          ))}
+        </select>
       </label>
       <h3>Drawings</h3>
       <label>

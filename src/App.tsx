@@ -8,6 +8,7 @@ import { UPDATE_LABEL, updateProblem, type Item } from './lib/model';
 import type { GlUser } from './lib/gitlab';
 import { parseLine, parseUpdate, updateNote } from './lib/parser';
 import { humanDue, todayIso } from './lib/dates';
+import { changedSince, DEFAULT_REFRESH_MINUTES, FULL_RELOAD_MS, mergeChanged, ON_RETURN_MS, refreshDelay, updatedAgo } from './lib/refresh';
 import { AppCtx, useApp as useAppSafe, type CatalogState, type Ctx, type FullFocus, type PrepPreset, type StdPreset, type View } from './components/ctx';
 import { Capture } from './components/Capture';
 import { Prepare } from './components/Prepare';
@@ -116,16 +117,60 @@ export default function App() {
 
   // init() already reads topics.yml; later reloads read it again, so edits to it show up on ↻.
   const firstLoad = useRef(true);
+  // Background refresh (spec §5): what the last check saw, local changes since, and failures in a row.
+  const lastCheck = useRef<Date | null>(null);
+  const lastFull = useRef(0);
+  const writes = useRef(0);
+  const failures = useRef(0);
+  const checking = useRef(false);
+  const busyNow = useRef(0);
+  const [refreshFailed, setRefreshFailed] = useState(false);
   const reload = useCallback(async () => {
     if (!svc) return;
     const again = !firstLoad.current;
     firstLoad.current = false;
+    const started = new Date();
     const [list] = await Promise.all([svc.loadItems(), again ? svc.loadTopics() : null]);
+    writes.current++;
     setItems(list);
+    lastCheck.current = started;
+    lastFull.current = started.getTime();
+    failures.current = 0;
+    setRefreshFailed(false);
     setLoadedAt(new Date());
+  }, [svc]);
+
+  /** One background check: only the issues changed since the last one, or everything when the last full load is old. */
+  const backgroundCheck = useCallback(async () => {
+    if (!svc || checking.current || busyNow.current > 0 || document.visibilityState !== 'visible') return;
+    checking.current = true;
+    const started = new Date();
+    const seen = writes.current;
+    try {
+      if (!lastCheck.current || started.getTime() - lastFull.current >= FULL_RELOAD_MS) {
+        const [list] = await Promise.all([svc.loadItems(), svc.loadTopics()]);
+        // A save or ↻ landed meanwhile: its result is newer, so keep it and check again next time.
+        if (writes.current !== seen) return;
+        setItems(list);
+        lastFull.current = started.getTime();
+      } else {
+        const changed = await svc.changedIssues(changedSince(lastCheck.current));
+        if (changed.length) setItems((list) => mergeChanged(list, changed));
+      }
+      lastCheck.current = started;
+      failures.current = 0;
+      setRefreshFailed(false);
+      setLoadedAt(new Date());
+    } catch {
+      failures.current++;
+      setRefreshFailed(true);
+    } finally {
+      checking.current = false;
+    }
   }, [svc]);
   useEffect(() => {
     firstLoad.current = true;
+    lastCheck.current = null;
   }, [svc]);
 
   useEffect(() => {
@@ -156,6 +201,40 @@ export default function App() {
     });
     return () => setUploadHost(null);
   }, [svc, status]);
+
+  useEffect(() => {
+    busyNow.current = busy;
+  }, [busy]);
+
+  // Check every N minutes while the tab is visible (twice as long after each failure), and on coming back to it.
+  const refreshMinutes = settings.refreshMinutes ?? DEFAULT_REFRESH_MINUTES;
+  useEffect(() => {
+    if (!svc || status !== 'ready' || !(refreshMinutes > 0)) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let stopped = false;
+    const schedule = () => {
+      clearTimeout(timer);
+      const wait = refreshDelay(refreshMinutes, failures.current);
+      if (!stopped && wait !== null) timer = setTimeout(tick, wait);
+    };
+    const tick = async () => {
+      await backgroundCheck();
+      schedule();
+    };
+    const onReturn = () => {
+      if (document.visibilityState !== 'visible') return;
+      if (Date.now() - (lastCheck.current?.getTime() ?? 0) >= ON_RETURN_MS) void tick();
+    };
+    schedule();
+    document.addEventListener('visibilitychange', onReturn);
+    window.addEventListener('focus', onReturn);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onReturn);
+      window.removeEventListener('focus', onReturn);
+    };
+  }, [svc, status, refreshMinutes, backgroundCheck]);
 
   useEffect(() => {
     const onHash = () => {
@@ -205,6 +284,7 @@ export default function App() {
 
   const upsert = useCallback((it: Item | null | undefined) => {
     if (!it) return;
+    writes.current++;
     setItems((list) => (list.some((x) => x.iid === it.iid) ? list.map((x) => (x.iid === it.iid ? it : x)) : [...list, it]));
   }, []);
 
@@ -361,6 +441,7 @@ export default function App() {
           <header className="topbar">
             <h2>{TITLES[view]}</h2>
             <QuickAdd />
+            <Freshness at={loadedAt} failed={refreshFailed} />
             <button
               className="ghost"
               title={loadedAt ? `Loaded ${loadedAt.toLocaleTimeString()}` : ''}
@@ -491,5 +572,25 @@ function QuickAdd() {
         </div>
       )}
     </div>
+  );
+}
+
+/** "Updated 3 min ago" beside ↻, or "Couldn't refresh" after a failed background check. */
+function Freshness({ at, failed }: { at: Date | null; failed: boolean }) {
+  const [, tick] = useState(0);
+  useEffect(() => {
+    const t = setInterval(() => tick((n) => n + 1), 30_000);
+    return () => clearInterval(t);
+  }, []);
+  if (!at) return null;
+  const time = at.toLocaleTimeString();
+  return failed ? (
+    <span id="refresh-state" className="refresh-state err" title={`Couldn't reach GitLab; trying again later. Last loaded ${time}`}>
+      Couldn't refresh
+    </span>
+  ) : (
+    <span id="refresh-state" className="refresh-state" title={`Loaded ${time}`}>
+      Updated {updatedAgo(at, new Date())}
+    </span>
   );
 }

@@ -52,6 +52,8 @@ export interface Settings {
   digestIssue: string;
   /** diagrams.net (draw.io) editor that + Insert ▸ draw.io diagram opens, like GitLab's integration; empty = the default */
   drawioUrl: string;
+  /** Background refresh: check GitLab for changes every N minutes while the tab is visible; 0 = off */
+  refreshMinutes: number;
   /** Run against an in-memory fake GitLab (no token needed) */
   demo: boolean;
 }
@@ -96,6 +98,7 @@ export const defaultSettings: Settings = {
   defaultFollowUpDays: 7,
   digestIssue: '',
   drawioUrl: DEFAULT_DRAWIO_URL,
+  refreshMinutes: 5,
   demo: false,
 };
 

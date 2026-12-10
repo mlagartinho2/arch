@@ -198,6 +198,11 @@ export class Service {
     return [...map.values()];
   }
 
+  /** Issues of the follow-ups project changed since `since` (an ISO instant), in any state: one cheap query for background refresh (§5). */
+  changedIssues(since: string) {
+    return this.gl.issues(this.project.id, { state: 'all', updated_after: since });
+  }
+
   /**
    * A GitLab user and whether they can be assigned here. GitLab silently drops an assignee who isn't a member of
    * the project, so check first rather than create an issue that has lost its owner.
