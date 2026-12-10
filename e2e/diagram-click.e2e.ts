@@ -157,4 +157,20 @@ test.describe('click to edit a diagram on its drawing', () => {
     await bar.getByRole('button', { name: '⇄ Flip' }).click();
     await expect.poll(() => code(block)).toContain('Rel(api, web, "Sends orders", "JSON/HTTPS")');
   });
+
+  test('OK saves the text, Cancel closes the bar without a change', async ({ page }) => {
+    const block = await addDiagram(page, 'State diagram');
+    const bar = block.locator('.dg-bar');
+
+    await svgText(block, 'Rejected').click();
+    await bar.locator('.dg-text').fill('Dropped');
+    await bar.getByRole('button', { name: 'Cancel' }).click();
+    await expect(bar).toHaveCount(0);
+    expect(await code(block)).not.toContain('Dropped');
+
+    await svgText(block, 'Rejected').click();
+    await bar.locator('.dg-text').fill('Declined');
+    await bar.getByRole('button', { name: 'OK' }).click();
+    await expect.poll(() => code(block)).toContain('Proposed --> Declined');
+  });
 });
