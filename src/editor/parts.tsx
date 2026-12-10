@@ -7,6 +7,9 @@ import { collapseDiff, diffStats, lineDiff } from './diff';
 import { findAnchor, type Heading } from './markdown';
 import { renderDiagrams } from './diagrams';
 import { renderUploads } from './uploads';
+import { alertInline } from './paste';
+
+export { alertInline };
 import { editDrawio, isDrawioLink } from './drawio';
 import { DIAGRAMS } from './mermaid';
 import type { Check } from './checks';
@@ -302,13 +305,6 @@ async function drawioMarkdown(view: EditorView | null, absolute?: boolean) {
   view.focus();
 }
 
-export function alertInline(msg: string, ms = 3000) {
-  const el = document.createElement('div');
-  el.className = 'toast err';
-  el.textContent = msg;
-  (document.querySelector('.toasts') ?? document.body).appendChild(el);
-  setTimeout(() => el.remove(), ms);
-}
 
 /* ---------- side panel ---------- */
 

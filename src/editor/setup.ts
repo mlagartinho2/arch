@@ -14,6 +14,7 @@ import { tags as t } from '@lezer/highlight';
 import { resolveDate } from '../lib/dates';
 import type { Check } from './checks';
 import { COMMANDS, indentList, isListLine, tableStep, type CommandId } from './commands';
+import { alertInline, filesToUpload, isImageFile, uploadFileAsMarkdown, uploadingText, uploadName } from './paste';
 
 export const wrapCompartment = new Compartment();
 export const numbersCompartment = new Compartment();
@@ -197,6 +198,56 @@ export interface EditorOptions {
   label: string;
   knowledge?: () => ArchKnowledge | null;
   compact?: boolean;
+  /** Pasted or dropped files are linked by their full web address (a standard's file, not an issue). */
+  absoluteUploads?: () => boolean;
+}
+
+/**
+ * Paste or drop files (L22): each one is uploaded and linked where it landed. While it uploads, the text
+ * shows "![Uploading name…]()", which is replaced by the link (or removed, with a message, if it fails).
+ */
+function fileUploads(absolute: () => boolean): Extension {
+  const put = (v: EditorView, files: File[], at: number) => {
+    const doc = v.state.doc;
+    const line = doc.lineAt(at);
+    const own = files.length > 1 || files.some(isImageFile);
+    const before = own && at > line.from ? '\n' : '';
+    const holders = files.map((f) => uploadingText(uploadName(f)));
+    const text = before + holders.join('\n') + (own && at < line.to ? '\n' : '');
+    v.dispatch({ changes: { from: at, to: at, insert: text }, selection: { anchor: at + text.length }, userEvent: 'input.paste', scrollIntoView: true });
+    files.forEach((f, i) => {
+      const done = (insert: string) => {
+        if (!v.dom.isConnected) return; // the editor was closed meanwhile
+        const pos = v.state.doc.toString().indexOf(holders[i]);
+        if (pos < 0) return; // removed meanwhile
+        v.dispatch({ changes: { from: pos, to: pos + holders[i].length, insert }, userEvent: 'input' });
+      };
+      uploadFileAsMarkdown(f, absolute()).then(
+        (r) => done(r.markdown),
+        (e: Error) => { done(''); alertInline(`Couldn't upload ${f.name || 'the file'}: ${e.message}`, 6000); },
+      );
+    });
+  };
+  return EditorView.domEventHandlers({
+    paste(e, v) {
+      const files = filesToUpload(e.clipboardData, true);
+      if (!files.length) return false;
+      e.preventDefault();
+      const { from, to } = v.state.selection.main;
+      if (to > from) v.dispatch({ changes: { from, to } });
+      put(v, files, from);
+      return true;
+    },
+    drop(e, v) {
+      const files = filesToUpload(e.dataTransfer, false);
+      if (!files.length) return false;
+      e.preventDefault();
+      const at = v.posAtCoords({ x: e.clientX, y: e.clientY }) ?? v.state.selection.main.head;
+      put(v, files, at);
+      v.focus();
+      return true;
+    },
+  });
 }
 
 export function editorExtensions(opts: EditorOptions): Extension[] {
@@ -256,6 +307,7 @@ export function editorExtensions(opts: EditorOptions): Extension[] {
       if (u.docChanged || u.selectionSet) opts.hooks().onSelection();
     }),
     ...(opts.knowledge ? [archDecorations(opts.knowledge)] : []),
+    fileUploads(opts.absoluteUploads ?? (() => false)),
     theme,
     ...(opts.compact ? [EditorView.theme({ '.cm-content': { padding: '10px 0 12px' }, '&': { fontSize: '13px' } })] : []),
   ];

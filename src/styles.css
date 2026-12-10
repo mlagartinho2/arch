@@ -947,3 +947,4 @@ span.who { display: inline-flex; align-items: center; gap: 6px; }
 .drawio-bar .drawio-status { flex: 1; }
 .drawio-bar .drawio-status.err { color: var(--err); }
 .drawio-frame { flex: 1; width: 100%; border: 0; background: #fff; }
+.rich-uploading { display: inline-block; padding: 2px 8px; border-radius: 4px; background: var(--sunken); color: var(--ink-3); font-size: 12px; }

@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { createFakeGitLab, seedDb } from '../src/lib/demo';
 import { GitLab } from '../src/lib/gitlab';
-import { isDrawio, uploadRef } from '../src/editor/uploads';
+import { isDrawio, setUploadHost, uploadRef } from '../src/editor/uploads';
+import { filesToUpload, isImageFile, uploadMarkdown, uploadName } from '../src/editor/paste';
 import { dataUriToBlob, drawioEmbedUrl, drawioFileName } from '../src/editor/drawio';
 import { mdRender } from '../src/editor/markdown';
 
@@ -62,5 +63,30 @@ describe('draw.io', () => {
     expect(await dataUriToBlob(`data:image/svg+xml,${encodeURIComponent(svg)}`).text()).toBe(svg);
     expect(() => dataUriToBlob('nope')).toThrow();
     expect(drawioFileName(new Date(2026, 11, 10, 9, 5, 7))).toBe('diagram-20261210-090507.drawio.svg');
+  });
+});
+
+describe('paste or drop files', () => {
+  const file = (name: string, type: string) => new File(['x'], name, { type });
+  const dt = (files: File[], types: string[] = ['Files']) => ({ files, types }) as unknown as DataTransfer;
+  it('uploads files, but keeps text when a paste holds both', () => {
+    setUploadHost({ baseUrl: 'https://g', drawioUrl: '', download: async () => new Blob(), upload: async () => '/uploads/abcdef0123456789/x' });
+    const png = file('image.png', 'image/png');
+    expect(filesToUpload(dt([png]), true)).toEqual([png]);
+    expect(filesToUpload(dt([png], ['Files', 'text/html', 'text/plain']), true)).toEqual([]);
+    expect(filesToUpload(dt([png], ['Files', 'text/plain']), false)).toEqual([png]); // a drop
+    expect(filesToUpload(dt([]), true)).toEqual([]);
+    setUploadHost(null);
+    expect(filesToUpload(dt([png]), true)).toEqual([]); // not connected: the browser does what it does
+  });
+  it('names and links files like GitLab', () => {
+    const at = new Date(2026, 11, 10, 9, 5, 7);
+    expect(uploadName(file('image.png', 'image/png'), at)).toBe('screenshot-20261210-090507.png');
+    expect(uploadName(file('', 'image/jpeg'), at)).toBe('screenshot-20261210-090507.jpg');
+    expect(uploadName(file('Sizing [v2].xlsx', ''), at)).toBe('Sizing [v2].xlsx');
+    expect(isImageFile(file('a.SVG', ''))).toBe(true);
+    expect(isImageFile(file('a.pdf', 'application/pdf'))).toBe(false);
+    expect(uploadMarkdown('arch.png', '/uploads/1/arch.png', true)).toBe('![arch](/uploads/1/arch.png)');
+    expect(uploadMarkdown('Sizing [v2].xlsx', '/uploads/1/s.xlsx', false)).toBe('[Sizing v2.xlsx](/uploads/1/s.xlsx)');
   });
 });

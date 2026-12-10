@@ -32,6 +32,8 @@ interface Props {
   knowledge?: ArchKnowledge | null;
   className?: string;
   id?: string;
+  /** Pasted or dropped files are linked by their full web address (standards). */
+  absoluteUploads?: boolean;
 }
 
 export const MarkdownEditor = forwardRef<EditorHandle, Props>(function MarkdownEditor(p, ref) {
@@ -68,6 +70,7 @@ export const MarkdownEditor = forwardRef<EditorHandle, Props>(function MarkdownE
           label: p.label,
           compact: p.compact,
           knowledge: () => latest.current.knowledge ?? null,
+          absoluteUploads: () => Boolean(latest.current.absoluteUploads),
         }),
       }),
     });
