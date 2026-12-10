@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { resolveDate } from '../src/lib/dates';
+import { addDays, resolveDate, todayIso } from '../src/lib/dates';
 import { linesWithDetails, parseLine, parseMeeting, parseNotes } from '../src/lib/parser';
 import { LABEL_DEFS, addToMeetingDescription, getMarker, meetingUpdates, setMarker, type Item } from '../src/lib/model';
 import { buildDigest } from '../src/lib/digest';
@@ -195,6 +195,15 @@ describe('service against fake GitLab', () => {
     const upd = await svc.nudge(it0, 'any update?', 3);
     expect(fake.db.notes[`11:${it0.iid}`].filter((n) => !n.system)[0].body).toBe('@jonas.weber any update?');
     expect(upd!.due! > today).toBe(true);
+  });
+
+  it('nudging counts from the later of today and the due date (L24)', async () => {
+    const { svc } = await setup();
+    const it0 = (await svc.loadItems()).find((i) => i.assignee?.username === 'jonas.weber')!;
+    const soon = await svc.setDue(it0, addDays(todayIso(), 2));
+    expect((await svc.nudge(soon!, 'any update?'))!.due).toBe(addDays(todayIso(), 5));
+    const late = await svc.setDue(it0, addDays(todayIso(), -4));
+    expect((await svc.nudge(late!, 'any update?'))!.due).toBe(addDays(todayIso(), 3));
   });
 });
 

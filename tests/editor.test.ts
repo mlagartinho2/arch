@@ -3,6 +3,7 @@ import { countWords, mdRender, outline } from '../src/editor/markdown';
 import { collapseDiff, diffStats, lineDiff } from '../src/editor/diff';
 import { applyTableOp, tableAt, tableText, tsvToTable } from '../src/editor/tables';
 import { checkMarkdown, checkStandard, meetingChecks } from '../src/editor/checks';
+import { standardTemplate } from '../src/lib/standards';
 import { joinMarkers, splitMarkers, toggleTask } from '../src/lib/markers';
 import { renderMeetingPreview } from '../src/editor/meetingPreview';
 import { dueTokens, slashFor } from '../src/editor/completions';
@@ -113,6 +114,15 @@ describe('checks', () => {
       'No “## How to adopt” section: adoption issues link to it',
       'Rule keywords are written in capitals (MUST, SHOULD, MAY)',
     ]);
+  });
+
+  it("treats the template's placeholder rules as errors (L25)", () => {
+    const c = checkStandard(standardTemplate('Log format')).filter((x) => x.severity === 'error');
+    expect(c.map((x) => [x.line, x.message])).toEqual([
+      [6, 'Template placeholder still here: write the rule, or delete the line'],
+      [7, 'Template placeholder still here: write the rule, or delete the line'],
+    ]);
+    expect(checkStandard('## The standard\n- Teams **MUST** log as JSON\n\n## How to adopt\n1. Use the shared logger')).toEqual([]);
   });
 });
 

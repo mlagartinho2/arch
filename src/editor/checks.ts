@@ -92,7 +92,7 @@ export function checkStandard(src: string): Check[] {
   if (!L.some((l) => /^##\s+How to adopt\s*$/i.test(l))) out.push({ severity: 'info', line: 0, message: 'No “## How to adopt” section: adoption issues link to it' });
   L.forEach((l, i) => {
     if (/^\s*[-*+]\s+/.test(l) && /\*\*(must|should|may)( not)?\*\*/.test(l)) out.push({ severity: 'info', line: i, message: 'Rule keywords are written in capitals (MUST, SHOULD, MAY)' });
-    if (/…\s*$/.test(l) && /\*\*(MUST|SHOULD)/.test(l)) out.push({ severity: 'warning', line: i, message: 'Template placeholder still here' });
+    if (/…\s*$/.test(l) && /\*\*(MUST|SHOULD)/.test(l)) out.push({ severity: 'error', line: i, message: 'Template placeholder still here: write the rule, or delete the line' });
   });
   return out.sort(byLine);
 }

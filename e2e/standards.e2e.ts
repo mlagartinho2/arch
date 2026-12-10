@@ -44,6 +44,15 @@ test.describe('standard editor, full screen', () => {
     await expect(page.locator('#std-note')).toBeFocused();
   });
 
+  test('a new standard is refused while the template placeholders are left', async ({ page, demo }) => {
+    await page.locator('.nav-item', { hasText: 'Standards' }).click();
+    await page.getByRole('button', { name: '+ New standard' }).click();
+    await page.locator('#std-title').fill('Log format');
+    await page.locator('#std-submit').click();
+    await expect(page.locator('#ed-banner')).toContainText('Replace the template placeholder “…” (lines');
+    expect(await demo.db<number>(`(db) => db.mrs.filter((m) => m.title.includes('Log format')).length`)).toBe(0);
+  });
+
   test('warns when another change to the same standard is in review', async ({ page }) => {
     await openStandard(page, 'React state management');
     await page.getByRole('button', { name: 'Propose change' }).click();

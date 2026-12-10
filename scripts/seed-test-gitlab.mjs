@@ -8,14 +8,34 @@
 // Every SME and contact in topics.yml is you, since a test group has no colleagues. Running it again changes
 // nothing that is already there (files are updated only if their content differs).
 //
+// It also adds follow-up test data, so Remind and Nudge show in the UI: a late action, and an update campaign
+// whose Cards issue is late (Domains ▸ matrix, Cards × Java). Nudge is only offered on an action that someone
+// else owns: give --member <username> (an existing GitLab user, e.g. a second account of yours) and the late
+// issues are assigned to them, after adding them to the follow-ups project as a Developer. GitLab emails them
+// about it. Without --member everything is assigned to you.
+//
 // Usage (Node 18 or later, no dependencies):
 //   read -s GITLAB_TOKEN && export GITLAB_TOKEN      # a personal access token with the api scope
-//   node scripts/seed-test-gitlab.mjs --group arch-pilot-<you> [--url https://gitlab.com] [--dry-run]
+//   node scripts/seed-test-gitlab.mjs --group arch-pilot-<you> [--member <username>] [--url https://gitlab.com] [--dry-run]
 //
 // On GitLab.com, create the top-level group in the web UI first (New group → Create group, private):
 // GitLab.com doesn't let the API create top-level groups. Subgroups and projects are created here.
 
 import { pathToFileURL } from 'node:url';
+
+/** Arch's labels this script uses, with the colours Arch gives them (src/lib/model.ts LABEL_DEFS, labelDef). */
+export const SEED_LABELS = [
+  { name: 'fu::action', color: '#d9534f', description: 'Arch: action item / follow-up' },
+  { name: 'fu::campaign', color: '#c0392b', description: 'Arch: a campaign or initiative that every concerned team has to act on' },
+  { name: 'fu::campaign-team', color: '#e67e22', description: "Arch: one team's part of a campaign" },
+  { name: 'topic::java', color: '#0e7c86', description: 'Arch: the domain that leads this (java)' },
+];
+
+/** A calendar date as YYYY-MM-DD in local time, `days` from today. */
+export function localDate(days = 0, now = new Date()) {
+  const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + days);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
 
 const TEAMS = [
   {
@@ -102,7 +122,7 @@ tags: [${tags.join(', ')}]
 version: 1.0
 status: active
 owner: ${me}
-updated: ${new Date().toISOString().slice(0, 10)}
+updated: ${localDate()}
 ---
 
 # ${title}
@@ -113,7 +133,7 @@ ${body}
 
 | Version | Date | Change |
 |---|---|---|
-| 1.0 | ${new Date().toISOString().slice(0, 10)} | Initial version |
+| 1.0 | ${localDate()} | Initial version |
 `;
 }
 
@@ -146,7 +166,7 @@ const STANDARDS = (me) => [
  * Creates (or finds) the test setup. `fetch` and `log` can be replaced, for tests.
  * Returns what Arch's Settings need.
  */
-export async function seed({ base, token, group, fetch = globalThis.fetch, log = console.log, dryRun = false }) {
+export async function seed({ base, token, group, member, fetch = globalThis.fetch, log = console.log, dryRun = false }) {
   base = base.replace(/\/+$/, '');
   const enc = encodeURIComponent;
   let writes = 0;
@@ -258,6 +278,55 @@ export async function seed({ base, token, group, fetch = globalThis.fetch, log =
     }
   }
 
+  // ---------- follow-up test data: something late, so Remind and Nudge show ----------
+  let owner = me;
+  if (member) {
+    const name = member.replace(/^@/, '');
+    const [user] = (await api('GET', `/users?username=${enc(name)}`)) ?? [];
+    if (!user) throw new Error(`@${name} is not a user on ${base}. Give --member an existing username (or leave it out).`);
+    owner = user;
+    if (user.id !== me.id) {
+      const isMember = followups.id !== -1 && (await find(`/projects/${followups.id}/members/all/${user.id}`));
+      if (!isMember) await write('POST', `/projects/${followups.id}/members`, { user_id: user.id, access_level: 30 }, `add @${name} to ${followups.path_with_namespace} as a Developer`);
+    }
+  }
+  async function ensureLabel(def) {
+    const have = followups.id === -1 ? [] : await api('GET', `/projects/${followups.id}/labels?per_page=100&search=${enc(def.name)}`);
+    if (!have.some((l) => l.name === def.name)) await write('POST', `/projects/${followups.id}/labels`, def, `create label ${def.name}`);
+  }
+  for (const def of SEED_LABELS) await ensureLabel(def);
+  async function ensureIssue(title, fields) {
+    const have = followups.id === -1 ? [] : await api('GET', `/projects/${followups.id}/issues?per_page=100&in=title&search=${enc(title)}`);
+    const found = have.find((i) => i.title === title);
+    if (found) return found;
+    return (await write('POST', `/projects/${followups.id}/issues`, { title, ...fields }, `create issue "${title}"`)) ?? { iid: 0 };
+  }
+  const marker = (k, v) => `<!-- fu:${k}=${v} -->`;
+  await ensureIssue('Check the cluster sizing before the load test (test data)', {
+    description: 'Late on purpose, so Arch shows it as overdue and offers **Nudge…** when someone else owns it.',
+    labels: 'fu::action',
+    assignee_ids: [owner.id],
+    due_date: localDate(-3),
+  });
+  const campaign = await ensureIssue('Move services to Java 21 (test data)', {
+    description: '## Why\n\nJava 17 support ends for our runtime images.\n\n## What to do\n\n- [ ] Build and test on Java 21',
+    labels: 'fu::campaign,topic::java',
+    assignee_ids: [me.id],
+    due_date: localDate(30),
+  });
+  await ensureIssue('Cards: Move services to Java 21 (test data)', {
+    description: [
+      `**Campaign:** #${campaign.iid} · **Team:** Cards · **Responsible:** @${owner.username}`,
+      '## What to do\n\n- [ ] Build and test on Java 21',
+      'Close this issue when it is done. Late on purpose, so the matrix shows Cards × Java late with **Remind**.',
+      marker('campaign', campaign.iid),
+      marker('team', 'Cards'),
+    ].join('\n\n') + '\n',
+    labels: 'fu::campaign-team,topic::java',
+    assignee_ids: [owner.id],
+    due_date: localDate(-3),
+  });
+
   const settings = {
     'GitLab URL': base,
     'Follow-ups project': followups.path_with_namespace,
@@ -269,7 +338,7 @@ export async function seed({ base, token, group, fetch = globalThis.fetch, log =
   log('\nIn Arch → Settings:');
   for (const [k, v] of Object.entries(settings)) log(`  ${k.padEnd(22)} ${v}`);
   log('  Token                  the same personal access token\nThen click "Create labels" on the banner.');
-  return { settings, writes, me: me.username };
+  return { settings, writes, me: me.username, owner: owner.username };
 }
 
 // ---------- command line ----------
@@ -284,10 +353,10 @@ if (isMain) {
   const group = opt('group');
   const token = process.env.GITLAB_TOKEN;
   if (!group || !token || args.includes('--help')) {
-    console.error('Usage: GITLAB_TOKEN=<token with api scope> node scripts/seed-test-gitlab.mjs --group <group path> [--url https://gitlab.com] [--dry-run]');
+    console.error('Usage: GITLAB_TOKEN=<token with api scope> node scripts/seed-test-gitlab.mjs --group <group path> [--member <username>] [--url https://gitlab.com] [--dry-run]');
     process.exit(group && token ? 0 : 1);
   }
-  seed({ base: opt('url') ?? 'https://gitlab.com', token, group, dryRun: args.includes('--dry-run') }).catch((e) => {
+  seed({ base: opt('url') ?? 'https://gitlab.com', token, group, member: opt('member'), dryRun: args.includes('--dry-run') }).catch((e) => {
     console.error(`\n✗ ${e.message}`);
     process.exit(1);
   });

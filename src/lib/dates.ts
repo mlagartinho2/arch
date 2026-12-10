@@ -21,6 +21,11 @@ export function addDays(s: string, n: number): string {
   return iso(d);
 }
 
+/** A follow-up pushed `days` on: from the current date when it is still ahead, otherwise from today. */
+export function pushedDue(due: string | null | undefined, today: string, days = 3): string {
+  return addDays(due && due > today ? due : today, days);
+}
+
 export function daysBetween(a: string, b: string): number {
   return Math.round((fromIso(b).getTime() - fromIso(a).getTime()) / 86400000);
 }
