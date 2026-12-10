@@ -74,6 +74,7 @@ function show(block: HTMLElement, svg: string, state = 'done', error = '') {
     out.append(p);
   }
   block.dataset.state = state;
+  if (state === 'done') block.dispatchEvent(new CustomEvent('diagram-drawn', { bubbles: true }));
 }
 
 async function draw(root: HTMLElement, block: HTMLElement, n: number, src: string, key: string) {

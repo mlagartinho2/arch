@@ -1,0 +1,100 @@
+import type { Locator, Page } from '@playwright/test';
+import { expect, test, toast } from './fixtures';
+
+/** Adds a diagram from the / list in rich text and shows it as its drawing. */
+async function addDiagram(page: Page, name: string): Promise<Locator> {
+  const ed = page.locator('#desc-rich .ProseMirror');
+  await ed.locator('p').first().click();
+  await page.keyboard.press('End');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('/diag');
+  await page.locator('.rich-suggest [role="option"]', { hasText: name }).click();
+  const block = ed.locator('.rich-mermaid').last();
+  await block.locator('.rich-dg-done').click();
+  await expect(block.locator('.rich-diagram svg')).toBeVisible();
+  return block;
+}
+const code = (block: Locator) => block.locator('pre.rich-code').evaluate((el) => el.textContent ?? '');
+const svgText = (block: Locator, text: string) => block.locator('.rich-diagram svg text', { hasText: text }).first();
+
+test.describe('click to edit a diagram on its drawing', () => {
+  test.beforeEach(async ({ page }) => {
+    await page.goto('/#/item/8');
+    await page.locator('#desc-edit').click();
+    await page.locator('#desc-mode button', { hasText: 'Rich text' }).click();
+  });
+
+  test('flowchart: rename a box, add the next step, change an arrow', async ({ page, demo }) => {
+    const block = await addDiagram(page, 'Flowchart');
+    const bar = block.locator('.dg-bar');
+
+    // A double-click on a box goes straight to its text.
+    await svgText(block, 'Back-order').dblclick();
+    await expect(bar.locator('.dg-text')).toBeFocused();
+    await page.keyboard.press('ControlOrMeta+A');
+    await page.keyboard.type('Out of stock');
+    await page.keyboard.press('Enter');
+    await expect.poll(() => code(block)).toContain('check -->|No| wait[Out of stock]');
+    await expect(svgText(block, 'Out of stock')).toBeVisible();
+    await expect(block).not.toHaveClass(/editing/); // the code stays hidden
+
+    // + Next step adds a box after it, and selects it to type its text.
+    await svgText(block, 'Out of stock').click();
+    await bar.getByRole('button', { name: '+ Next step' }).click();
+    await expect(bar.locator('.dg-text')).toBeFocused();
+    await page.keyboard.type('Tell the customer');
+    await page.keyboard.press('Enter');
+    await expect.poll(() => code(block)).toContain('wait --> step1[Tell the customer]');
+
+    // An arrow: its text, then its shape on the drawing changes nothing else.
+    await svgText(block, 'Yes').click();
+    await bar.locator('.dg-text').fill('In stock');
+    await bar.locator('.dg-text').press('Enter');
+    await expect.poll(() => code(block)).toContain('check -->|In stock| reserve[Reserve items]');
+
+    await svgText(block, 'confirmed').click(); // "Order confirmed" wraps onto two lines
+    await bar.getByLabel('Shape').selectOption('diamond');
+    await expect.poll(() => code(block)).toContain('reserve --> done{Order confirmed}');
+
+    // Connect to…, then a click on the other box adds the arrow.
+    await svgText(block, 'customer').click();
+    await bar.getByRole('button', { name: 'Connect to…' }).click();
+    await svgText(block, 'Reserve items').click();
+    await expect.poll(() => code(block)).toContain('step1 --> reserve');
+
+    await page.locator('#desc-save').click();
+    await expect(toast(page).first()).toHaveText('Description saved');
+    expect((await demo.issue(8)).description).toContain('  wait --> step1[Tell the customer]\n  step1 --> reserve\n```');
+  });
+
+  test('sequence: rename a participant, add and delete messages', async ({ page }) => {
+    const block = await addDiagram(page, 'Sequence diagram');
+    const bar = block.locator('.dg-bar');
+
+    await svgText(block, 'Kafka').dblclick();
+    await expect(bar.locator('.dg-text')).toBeFocused();
+    await bar.locator('.dg-text').fill('Event bus');
+    await bar.locator('.dg-text').press('Enter');
+    await expect.poll(() => code(block)).toContain('participant Kafka as Event bus');
+    await expect(svgText(block, 'Event bus')).toBeVisible();
+
+    await svgText(block, 'ack').click();
+    await bar.getByRole('button', { name: 'Delete' }).click();
+    await expect.poll(() => code(block)).not.toContain('ack');
+
+    await svgText(block, 'Shop').click();
+    await bar.getByLabel('Add a message to…').selectOption('Kafka');
+    await expect(bar.locator('.dg-text')).toBeFocused();
+    await bar.locator('.dg-text').fill('Order audit');
+    await bar.locator('.dg-text').press('Enter');
+    await expect.poll(() => code(block)).toContain('Shop->>Kafka: Order audit');
+
+    await svgText(block, '201 Created').click();
+    await bar.getByRole('button', { name: '→ Call' }).click();
+    await expect.poll(() => code(block)).toContain('Orders->>Shop: 201 Created');
+
+    // A double-click away from the boxes still opens the code.
+    await block.locator('.rich-diagram svg').dblclick({ position: { x: 5, y: 5 } });
+    await expect(block).toHaveClass(/editing/);
+  });
+});
