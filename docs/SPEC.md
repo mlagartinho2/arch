@@ -91,6 +91,7 @@ TypeScript is `strict` with `noUnusedLocals` and `noUnusedParameters`. There is 
 | `src/lib/standardsService.ts` | `StandardsService` (`svc.std`): catalog, proposals as merge requests, wiki publishing, history, adoption cycles; `adoptionCycles()` |
 | `src/lib/syncWiki.ts` | The optional CI wiki sync as a function (`syncWiki(env)`) |
 | `src/lib/digest.ts` | The weekly digest: `buildDigest` (pure) |
+| `src/lib/refresh.ts` | Background refresh (§5), pure: `refreshDelay`, `changedSince`, `mergeChanged`, `updatedAgo` |
 | `src/lib/prep.ts` | Meeting preparation: series detection, attendee resolution, `buildPrep`, agenda and notes rendering |
 | `src/lib/service.ts` | `Service`: all use cases that touch GitLab |
 | `src/lib/demo.ts` | Fake GitLab (`createFakeGitLab`, `seedDb`, `resetDemo`) |
@@ -143,6 +144,7 @@ TypeScript is `strict` with `noUnusedLocals` and `noUnusedParameters`. There is 
 | `tests/prep.test.ts` | Update syntax, prep gathering, agenda rendering, applying updates against the fake GitLab |
 | `tests/migration.test.ts` | Legacy storage-key migration |
 | `tests/theme.test.ts` | Theme choice, `data-theme` and `isDark` |
+| `tests/refresh.test.ts` | Background refresh: waits and backoff, `updated_after`, merging changes from the fake (closed, new, label removed, older copy ignored) |
 | `e2e/*.e2e.ts`, `e2e/fixtures.ts`, `playwright.config.ts` | Browser tests in demo mode (§10) |
 | `.gitlab-ci.yml` | GitLab CI/CD: job `unit` (unit tests, CI sync build) and job `e2e` (browser tests) on merge requests and branch pushes, with JUnit reports shown in the merge request |
 | `tests/editor.test.ts` | Renderer, diff, tables, checks, markers, meeting preview, completions; task ticking against the fake |
@@ -386,7 +388,15 @@ Four requests run in parallel. Results are de-duplicated by IID, and issues with
 
 Pagination uses `per_page=100` and follows `x-next-page`. If that header isn't exposed and a page is full, the client tries the next page anyway. There is a hard guard of 50 pages per call.
 
-All state is held in memory in `App` (`items: Item[]`). Mutations return the updated `Item` and are merged with `upsert`. A full refresh happens on connect, through the ↻ button, and after a meeting capture. There is no polling.
+All state is held in memory in `App` (`items: Item[]`). Mutations return the updated `Item` and are merged with `upsert`. A full refresh happens on connect, through the ↻ button, and after a meeting capture.
+
+**Background refresh (v0.17, `lib/refresh.ts`, pure; scheduling in `App.tsx`).** While the tab is visible, Arch checks GitLab every `refreshMinutes` (Settings, default 5; 0 = off):
+- A normal check is one request, `Service.changedIssues(since)`: `state=all&updated_after=<last check − 2 min>` (the overlap covers clock differences). `mergeChanged` puts each changed issue into the list: a closed one stays as closed, a new one is added, one that lost its `fu::` kind label is removed, and a copy older than the one already loaded (a save that finished while the check ran) is ignored.
+- When the last full load is 30 minutes old (`FULL_RELOAD_MS`), the check is a full reload instead (the four queries above and topics.yml), which also catches deleted issues. Its result is dropped if a save or ↻ changed the list while it ran (a write counter), and the next check tries again.
+- Coming back to the tab (`visibilitychange`, window `focus`) checks at once if the last check is a minute old or more (`ON_RETURN_MS`). A hidden tab makes no requests.
+- No check starts while another one or any `run()` operation is busy.
+- After a failure the next wait doubles, up to 30 minutes (`refreshDelay`); the top bar says **Couldn't refresh** (no toast). The next success or ↻ clears it.
+- Only `items` (and topics) change: editors keep their own text and drafts, and the description's conflict check still guards a save over someone else's change. The standards catalog and the component reading are not refreshed in the background.
 
 ---
 
@@ -513,7 +523,7 @@ Besides creating items, notes (and Quick add) can update existing ones by issue 
   - Status moves `idle → loading → ready | error`. On error, or when settings are missing, the setup screen is shown.
 - **Routing:** location hash `#/<view>`, where `View = focus | mine | waiting | decisions | standards | meetings | capture | settings`, plus `#/item/<iid>` for an item full screen (deep-linkable; the view underneath stays what it was, so browser Back returns to the list). Settings render in the setup layout, not the shell.
 - **Nav** (`components/Nav.tsx`): two buttons, **+ Notes** (Capture) and **Prepare** (always an empty Prepare screen), then three groups (`NAV_GROUPS`): **Follow-up** (Focus, My actions, Waiting on others), **Meetings** (Meetings, Decision log, Weekly digest) and **Domains** (Portfolio followed by my domains, Team matrix, Standards). Portfolio and my domains show when topics.yml has topics or is missing, Team matrix when it lists teams; Standards always. A group header folds and unfolds the group; folded groups are kept in `arch.nav.v1`, and a folded group shows the sum of its accent badges. Badges: Focus = overdue + due today (accent); Mine; Waiting; Standards = open adoption issues; each of my domains = overdue items (`topics.topicOverdue`, accent); Team matrix = teams with a late cell (`topics.teamsLate`, accent). The domain badges need the standards catalog (adoption issues count through their standard's category), so the nav loads it on connect when a standards repository is set. **Standards** always opens the catalog (it resets any preset). The footer is `@me` and the project path, one button (`#nav-me`) that opens a small menu above it: a **Theme** switch (System, Light, Dark; see §8.6) and **Settings** (`#nav-settings`). The menu closes on Escape, a click outside, or choosing Settings; picking a theme keeps it open. Hovering an entry shows its jump keys.
-- **Top bar:** view title, **Quick add**, refresh button and busy spinner. The missing-labels banner appears under it.
+- **Top bar:** view title, **Quick add**, *Updated N min ago* (`#refresh-state`; *Couldn't refresh* after a failed background check, the load time as its tooltip), refresh button and busy spinner. The missing-labels banner appears under it.
 - **Quick add:** the same syntax as one line. An update line (`parseUpdate`, §6.4) is tried first. It is applied with no meeting reference after validation, and a toast shows its summary. Otherwise `parseLine` runs; if the text doesn't parse, it is retried as `TODO: <text>`, so any text becomes an action for me. A preview pops up under the input, and flags an `@user` GitLab doesn't know. Enter applies or creates and opens the item (or accepts the open suggestion); Esc closes the suggestions, then clears. The field is the one-line editor (`editor/LineEditor.tsx`, §8.9): the meeting-notes suggestions (`/` lines, `@` people, `#` items, `due:` dates) and highlighting in a single line; pasted line breaks become spaces.
 - **Keyboard:** `/` focuses Quick add; `n` opens Capture; `p` opens an empty Prepare screen; `g` then a key (within 1.5 s) jumps to a view: `f` Focus, `m` My actions, `w` Waiting, `e` Meetings, `d` Decision log, `r` Weekly digest, `o` Portfolio, `x` Team matrix, `s` Standards (`JUMP_KEYS`). The jump is checked before the quick-look keys, so `g e` never opens the editor. With a quick look open: `↑`/`↓` move through the list it was opened from, `Enter` opens the item full screen, `E` opens it editing the description, `C` opens it in the comment box, `Esc` closes. On a row, `Space` opens the quick look and `Enter` (or a double-click) the full screen. Shortcuts are ignored while typing (inputs, text areas and CodeMirror) and while a full-screen editor is open; the keys that open an editor are `preventDefault`ed so they are not typed into it.
 - **`ctx.openItem(item, list?)`** opens the quick look; `list` (IIDs) sets the ↑/↓ and ←/→ order. **`ctx.openFull(iid, focus?)`** opens `#/item/<iid>`, `focus` = `'desc' | 'comment'`.
@@ -584,6 +594,8 @@ Opens on the right (overlay below 1100 px) when a row is clicked. It **only read
 ### 8.5 Settings (`SettingsView.tsx`)
 
 The fields are listed in §9. "Test connection" checks `/user`, the follow-ups project, and, if a standards repository is set, that repository and its wiki target (with a hint that group wikis need Premium, or that the project wiki may be disabled). A "Failed to fetch" error gets a hint about VPN or CORS. "Try it with demo data" switches to demo settings. In demo mode, a banner offers "Reset demo data".
+
+**Refresh in the background** (v0.17, `#set-refresh`): every 5 min, every 15 min or off (`refreshMinutes`, §5).
 
 **Drawings** (v0.13): the draw.io (diagrams.net) editor's address (`drawioUrl`), default `https://embed.diagrams.net`, the same default as GitLab's integration. A company that runs its own diagrams.net puts its address here.
 
@@ -812,6 +824,7 @@ interface Settings {
   defaultFollowUpDays: number;// default 7
   digestIssue: string;        // weekly digest: issue number to post it on; '' = copy only (v0.8; older settings read as '')
   drawioUrl: string;          // draw.io editor; default https://embed.diagrams.net (v0.13; older settings get the default)
+  refreshMinutes: number;     // background refresh interval, 0 = off; default 5 (v0.17; older settings get the default)
   demo: boolean;
 }
 ```
@@ -912,6 +925,7 @@ Covered:
 - `diagrams.e2e.ts`: the demo flowchart in #9 is drawn, with **Code**/**Diagram** to switch to the source and back; a flowchart inserted from `/` is drawn in the editor's preview, and a broken one shows the error; in rich text, `/diag` lists the templates with a preview, a sequence diagram opens beside its code, a message without “:” is explained with its line marked and the last good drawing kept, Done and Esc show the drawing only, Edit diagram opens the code again, and the saved Markdown is the fenced block.
 - `uploads.e2e.ts`: a pasted screenshot and a dropped CSV are uploaded and linked in Markdown, a paste with text uploads nothing, the preview shows the image from a blob URL and the saved description has the link; in rich text a pasted image shows in place and is saved as `![name](/uploads/…)`.
 - `diagram-click.e2e.ts`: in rich text, a flowchart box renamed by double-click, + Next step with its text typed at once, an arrow's text, a shape, Connect to…, and the saved Markdown; a sequence participant renamed, a message deleted, a message added with + Message to…, a reply made a call, and a double-click away from the boxes opening the code; a state renamed, + Next state, a transition's text; an entity renamed, + Attribute, a relationship's cardinality; a C4 element's description, a relation's text and Flip; the bar staying open after a flip or + Next state, Cancel and Esc undoing them, OK keeping a flip and the text; a flipped flowchart arrow staying selected and Cancel undoing it and its line.
+- `refresh.e2e.ts`: an item closed "in GitLab" stays in Waiting when you come back within a minute and leaves it when you come back ten minutes later, with *Updated just now*; the Settings choices.
 - `drawio.e2e.ts`: with a stand-in for embed.diagrams.net (routed, same postMessage protocol): in Markdown, Cancel changes nothing, Save & Exit uploads the drawing and links it on its own line, the preview shows it from a blob URL, and with the cursor on its line draw.io opens that drawing and saving replaces the link; in rich text the drawing shows and **Edit in draw.io** replaces it, and the saved description links the second drawing.
 - `seed.test.mjs` (unit): the test-GitLab seeder against a small in-memory GitLab: what it creates, that a second run and `--dry-run` change nothing, that its topics.yml and build files read without problems, the late follow-ups (an overdue action owned by `--member`, Cards × Java late in the matrix, labels in Arch's colours, nothing added twice, an unknown member refused), and the message when the top-level group is missing.
 - `nav.e2e.ts`: the three groups, a domain's and the matrix's badges, Standards under Domains; folding a group survives a reload; `g x` and `g m` jump; Prepare and Settings (through the @name menu); the theme menu sets `data-theme` and the dark variables, survives a reload, and closes on Escape and a click outside.
@@ -958,7 +972,7 @@ Not covered yet: a real GitLab instance; Firefox and Safari; narrow windows; dar
 | L3 | ~~Descriptions are plain text~~ | Fixed in v0.4: rendered Markdown (§8.9). The renderer is a subset: math is shown as code. Mermaid is drawn since v0.4.3 |
 | L4 | ~~Editing a saved meeting's notes doesn't create items~~ | Fixed in v0.7: **+ Add items** on the meeting's full screen. Editing the notes directly still treats new `ACTION:` lines as text |
 | L5 | Quick-add items have no meeting link | Use **+ Add items** on the meeting instead (v0.7) |
-| L6 | No polling or live updates | Manual ↻. The Waiting view can be stale if people close issues in GitLab |
+| L6 | ~~No polling or live updates~~ | Fixed in v0.17: background refresh every few minutes while visible (§5). Not live: a change shows at the next check |
 | L7 | `captureMeeting` creates items sequentially | ~3 requests per item; fine for <30 items. Could be parallelised with a concurrency limit |
 | L8 | ~~Partial failure leaves a meeting with fewer outcomes~~ | Fixed in v0.7.1: the failed lines stay in Capture to fix and add to the same meeting (§8.4) |
 | L9 | Teams are matched by **name** | Renaming a team in Settings starts a new history: earlier adoption issues keep the old name, so "what changed since the last adopted version" restarts. A stable team id in the `team` marker would fix it |
@@ -986,15 +1000,16 @@ Each entry: **goal**, then a sketch of the approach. Effort: S = hours, M = a da
 
 ### Where things stand (keep this current at the end of every session)
 
-*Last updated 2026-12-10, after v0.16.3.*
+*Last updated 2026-12-10, after v0.17.*
 
-- **Built:** everything up to v0.9.1 (changelog, §15): capture, follow-up, standards with adoption, topics, team matrix, campaigns, component updates, adding to a saved meeting, retrying failed lines, the weekly digest, the grouped navigation, a light/dark theme menu, rich text editing of descriptions, comments and standards, Mermaid diagram templates, draw.io drawings, pasted and dropped files, click to edit flowcharts, sequence, state, entity relationship and C4 diagrams. 164 unit tests, 51 browser tests, GitLab CI.
+- **Built:** everything up to v0.9.1 (changelog, §15): capture, follow-up, standards with adoption, topics, team matrix, campaigns, component updates, adding to a saved meeting, retrying failed lines, the weekly digest, the grouped navigation, a light/dark theme menu, rich text editing of descriptions, comments and standards, Mermaid diagram templates, draw.io drawings, pasted and dropped files, click to edit flowcharts, sequence, state, entity relationship and C4 diagrams, background refresh. 169 unit tests, 53 browser tests, GitLab CI.
 - **Done: the first run against a real GitLab (L13).** In the test group `arch-pilot-marco` on GitLab.com (Free) every flow worked, with two bugs fixed in v0.6.1: an `@user` who isn't a project member was silently left unassigned, and a new update campaign waited for the next reading before closing teams already done. Smaller findings were L23 to L26, fixed in v0.13.1.
 - **Done since:** v0.7, add items to a saved meeting (P1-4); v0.7.1, retry failed drafts (P1-5); v0.8, weekly digest (P1-1). The plan agreed on 2026-12-09 is complete. v0.8.1 renamed topics to domains in the UI (data unchanged); v0.9 reorganised the navigation (Option B of the sidebar mockups); v0.9.1 added the theme menu on @name (Option C of the theme mockups; the dark palette stays graphite, a warm dark was mocked up but not chosen). v0.10 added rich text for descriptions (option A of the rich text mockups, step 1: switch, table bar, Markdown shortcuts, paste). v0.11 finished rich text (step 2, P2b): callouts and collapsible sections as boxes, link popover, code language menu and live diagrams, rich text in comments and standards.
 - **Diagrams (agreed with Marco on 2026-12-09):** v0.12 is Mermaid step one (templates, diagram first in rich text, errors explained; mockups `mermaid-mockups.*`). v0.13 is **draw.io diagrams** (done, P2c). Clicking on a Mermaid drawing to edit it (mocked up, put aside) was built in v0.15 after Marco reached for it in real use: flowcharts and sequence diagrams, in rich text; v0.16 adds state, entity relationship and C4 diagrams (Marco's pick).
 - **Small fixes (v0.13.1, Marco's pick):** L23 to L26 done: the seed adds late follow-ups (and `--member`), Nudge counts from the later of today and the due date, template placeholders block a standard's merge request, domain and severity labels get colours.
 - **Paste or drop (v0.14, Marco's pick):** images and files pasted or dropped into the editors are uploaded and linked (L22, item 20 done).
-- **Next:** not decided. Candidates: rich text in meeting notes (offered, mockup first), then P1b below (nightly reading of build files, more build files) or P1-3 browser reminders.
+- **Background refresh (v0.17, Marco's pick, 2026-12-10):** from a ranked list of daily-use improvements (owner and attendee autocomplete P1-6, background refresh P3-14, agenda as an issue P1-6b, search P3-15, supersession P2-8, reminders P1-3, P1b-22, overdue tile L12), Marco chose background refresh alone.
+- **Next:** not decided. The other items of that list are the candidates; owner and attendee autocomplete (P1-6) was recommended alongside refresh.
 - **Repository:** `arch-v0.4` holds v0.4 to v0.6 and is to be merged into `main`; new work goes on a branch per feature. `CLAUDE.md` has the working rules.
 
 ### P1: makes daily follow-up better
@@ -1043,7 +1058,7 @@ Possible later Mermaid steps: completions in Mermaid code (node names, arrow typ
 
 12. ~~**Markdown rendering**~~: done in v0.4 with the ported renderer (§8.9). Possible follow-up: GitLab Everything's "Portal / GitLab" renderer switch using `POST /api/v4/markdown`, for math and exact GitLab output (Mermaid is drawn in Arch since v0.4.3).
 13. **Multi-assignee (M)** for Premium instances: model `assignees: GlUser[]`; Waiting groups by each assignee (L2).
-14. **Background refresh (S).** Refetch open items every N minutes while visible (`document.visibilityState`), and on window focus (L6).
+14. ~~**Background refresh (S).**~~ Done in v0.17 (§5).
 15. **History & search (M).** A paged search across all closed items, using GitLab `search` or `issues?search=` (L1).
 16. **OAuth PKCE login (M)** as an alternative to the PAT (L10).
 17. **Integration into GitLab Everything (M).** The `lib/` folder is framework-free, so it can be published as an internal package or copied as a module in Marco's existing GitLab portal.
@@ -1085,6 +1100,7 @@ Possible later Mermaid steps: completions in Mermaid code (node names, arrow typ
 
 | Version | Date | Changes |
 |---|---|---|
+| v0.17 | 2026-12-10 | Background refresh (P3-14, fixes L6; Marco's pick): while the tab is visible Arch asks GitLab every 5 minutes what changed (`Service.changedIssues`, one `updated_after` query) and merges it (`lib/refresh.ts`, pure), with a full reload every 30 minutes; coming back to the tab checks at once; failures back off up to 30 minutes and show *Couldn't refresh*; *Updated N min ago* beside ↻. Settings gain `refreshMinutes` (5, 15 or off; older settings get 5). No stored data changes. Unit tests (169) and browser tests (53). |
 | v0.16.3 | 2026-12-10 | Full-screen editors (standards, descriptions): rich text and the preview pane use the whole width instead of an 820px column (asked by Marco). |
 | v0.16.2 | 2026-12-10 | The click-to-edit bar works like a dialog (asked by Marco): it stays open after a change so more can follow, Cancel or Esc undoes every change made since it opened, OK or Enter keeps them. Delete stays final. Browser tests (51). |
 | v0.16.1 | 2026-12-10 | OK and Cancel on the click-to-edit bar (asked by Marco): a footer with Delete on the left and Cancel / OK on the right; OK does what Enter does, Cancel what Esc does. Browser tests (50). |
