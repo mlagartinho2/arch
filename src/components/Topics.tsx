@@ -1,5 +1,5 @@
 /* Topics: the portfolio, one topic's page, the team × topic matrix, campaigns (new and tracking). */
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { GlUser } from '../lib/gitlab';
 import { byDue, isAdopted, isOverdue, type Item } from '../lib/model';
 import { addDays, daysBetween, humanDue } from '../lib/dates';
@@ -44,7 +44,8 @@ import {
 } from '../lib/components';
 import { mdRender } from '../editor/markdown';
 import { MarkdownEditor, type EditorHandle } from '../editor/MarkdownEditor';
-import { FormatTools, MarkdownView, Popover } from '../editor/parts';
+import { FormatTools, MarkdownView, Popover, RichEditor, RichSwitch, useEditorPrefs } from '../editor/parts';
+import type { RichHandle } from '../editor/rich/RichEditor';
 import { mentionsIn, useEditorData, useUnknownUsers } from './editorData';
 import { useApp } from './ctx';
 import { ItemList } from './ItemRow';
@@ -945,8 +946,17 @@ function NewCampaign({ topic, query }: { topic: Topic; query: URLSearchParams })
   );
   const [progress, setProgress] = useState('');
   const editor = useRef<EditorHandle>(null);
+  const richEditor = useRef<RichHandle>(null);
+  const rich = useEditorPrefs().rich;
   const unknown = useUnknownUsers([...mentionsIn(text), lead.replace(/^@/, '')].filter(Boolean));
-  const { completions, knowledge } = useEditorData('description', { unknown });
+  const { completions, knowledge, richData } = useEditorData('description', { unknown });
+  // Back in Markdown: the Markdown editor takes the text the rich text editor wrote.
+  useEffect(() => {
+    if (rich) return;
+    const v = editor.current?.view();
+    if (v && v.state.doc.toString() !== text) editor.current?.setText(text);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rich]);
   const [rows, setRows] = useState(() =>
     svc.topics.teams
       .map((team) => {
@@ -999,6 +1009,9 @@ function NewCampaign({ topic, query }: { topic: Topic; query: URLSearchParams })
     await reload();
     go(campaignHref(topic.id, res.campaign.iid));
   };
+  // The editors' save shortcut always runs the latest create (it sees the current text and teams).
+  const latest = useRef({ create });
+  latest.current = { create };
 
   return (
     <div id="new-campaign-page">
@@ -1070,20 +1083,37 @@ function NewCampaign({ topic, query }: { topic: Topic; query: URLSearchParams })
           <div className="fld">
             Description <span className="muted small">copied into every team's issue, with the team's own components added</span>
             <div className="ed-card composer camp-editor">
-              <FormatTools editor={editor} compact />
-              <MarkdownEditor
-                ref={editor}
-                id="camp-editor"
-                initial={text}
-                onChange={setText}
-                completions={completions}
-                knowledge={knowledge}
-                placeholder="Why, and what each team has to do. Use a task list so teams can tick it off."
-                label="Description in Markdown"
-                lineNumbers={false}
-                compact
-                hooks={{ save: () => create() }}
-              />
+              <FormatTools editor={editor} rich={rich ? richEditor : null} compact right={<RichSwitch id="camp-mode" />} />
+              {rich && (
+                <Suspense fallback={<div className="rich-host"><p className="muted">Loading rich text…</p></div>}>
+                  <RichEditor
+                    ref={richEditor}
+                    id="camp-rich"
+                    initial={text}
+                    onChange={setText}
+                    data={richData}
+                    knowledge={knowledge}
+                    placeholder="Why, and what each team has to do. Use a task list so teams can tick it off."
+                    label="Description in rich text"
+                    onSave={() => latest.current.create()}
+                  />
+                </Suspense>
+              )}
+              <div style={{ display: rich ? 'none' : 'contents' }}>
+                <MarkdownEditor
+                  ref={editor}
+                  id="camp-editor"
+                  initial={text}
+                  onChange={setText}
+                  completions={completions}
+                  knowledge={knowledge}
+                  placeholder="Why, and what each team has to do. Use a task list so teams can tick it off."
+                  label="Description in Markdown"
+                  lineNumbers={false}
+                  compact
+                  hooks={{ save: () => latest.current.create() }}
+                />
+              </div>
             </div>
           </div>
         </div>
