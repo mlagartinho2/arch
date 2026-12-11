@@ -57,6 +57,12 @@ test.describe('topics', () => {
     await page.locator('#new-campaign').click();
     await expect(page.locator('#camp-create')).toBeDisabled();
     await page.locator('#camp-title').fill('Replace Node 18 base images');
+    // The lead domain's tag is not a link here: clicking it keeps the form and what was typed.
+    await page.locator('.topic-pick .topic-tag.lead').click();
+    await expect(page.locator('#camp-title')).toHaveValue('Replace Node 18 base images');
+    // The people list shows names; the lead field shows the chosen person's name next to the username.
+    await expect(page.locator('#users option[value="daniel.frei"]')).toHaveAttribute('label', 'Daniel Frei');
+    await expect(page.locator('.lead-pick .who')).toContainText('Daniel Frei');
     await page.locator('.topic-pick .chip', { hasText: 'Frontends (React)' }).click();
     await page.locator('.team-pick-row[data-team="Lending"] input[type="checkbox"]').uncheck();
     await typeAtEnd(page, 'camp-editor', 'Move to Node 22');

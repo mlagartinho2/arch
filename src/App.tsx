@@ -494,7 +494,8 @@ export default function App() {
         )}
         <datalist id="users">
           {users.map((u) => (
-            <option key={u} value={u} />
+            // The person's name is what the list shows; picking one still fills in the username.
+            <option key={u} value={u} label={userMap.get(u)?.name || u} />
           ))}
         </datalist>
         <div className="toasts">
