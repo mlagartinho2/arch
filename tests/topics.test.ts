@@ -13,6 +13,7 @@ import {
   nextRound,
   parseTopicsYaml,
   roundsOf,
+  topicsPeople,
   teamIssueState,
   teamsLate,
   topicOverdue,
@@ -199,5 +200,26 @@ describe('topics against the demo data', () => {
     expect(r.created[0].labels).toContain('topic::java');
     const meeting = toItem((await svc.gl.issue(svc.project.id, r.meetingIid)) as never) as Item;
     expect(meeting.labels).toContain('topic::java');
+  });
+});
+
+describe('people list', () => {
+  it('topicsPeople: SMEs, deputies and contacts, each once', () => {
+    const cfg = parseTopicsYaml(DEMO_TOPICS_YML);
+    const people = topicsPeople(cfg);
+    expect(people).toContain('daniel.frei');
+    expect(people).toContain('priya.nair');
+    expect(new Set(people).size).toBe(people.length);
+  });
+
+  it('loadPeople: every project member, plus topics.yml people GitLab knows; unknown ones left out', async () => {
+    const { svc, fake } = await setup();
+    fake.db.outsiders = [{ id: 99, username: 'dominic', name: 'Dominic Roth' }];
+    svc.topics = { ...svc.topics, teams: [...svc.topics.teams, { name: 'New', contacts: { java: 'dominic', ai: 'ghost' } }] };
+    const people = await svc.loadPeople();
+    const names = new Map(people.map((u) => [u.username, u.name]));
+    for (const u of fake.db.users) expect(names.get(u.username)).toBe(u.name);
+    expect(names.get('dominic')).toBe('Dominic Roth');
+    expect(names.has('ghost')).toBe(false);
   });
 });

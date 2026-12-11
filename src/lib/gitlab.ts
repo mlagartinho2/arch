@@ -175,6 +175,11 @@ export class GitLab {
     );
   }
 
+  /** Every member of a project, inherited ones included (for the people list). */
+  allProjectMembers(project: string | number) {
+    return this.getAll<GlUser>(`/projects/${GitLab.pid(project)}/members/all`);
+  }
+
   projectMembers(project: string | number, query = '') {
     return this.get<GlUser[]>(
       `/projects/${GitLab.pid(project)}/members/all?per_page=20&query=${encodeURIComponent(query)}`,

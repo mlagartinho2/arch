@@ -21,6 +21,7 @@ import {
   campaignDescription,
   parseTopicsYaml,
   teamIssueDescription,
+  topicsPeople,
   itemTopics,
   topicLabels,
   withTopics,
@@ -137,6 +138,18 @@ export class Service {
   }
 
   /** Reads topics.yml from the standards repository. Never throws: problems end up in `topics.problems`. */
+  /**
+   * The people to offer in username fields: the follow-ups project's members, and everyone topics.yml names (looked up
+   * by username, so their names show; one GitLab doesn't know is left out). Never throws.
+   */
+  async loadPeople(): Promise<GlUser[]> {
+    const members = await this.gl.allProjectMembers(this.project.id).catch(() => [] as GlUser[]);
+    const known = new Set(members.map((m) => m.username.toLowerCase()));
+    const others = topicsPeople(this.topics).filter((u) => !known.has(u.toLowerCase()));
+    const found = await Promise.all(others.map((u) => this.gl.userByUsername(u).catch(() => null)));
+    return [...members, ...found.filter((u): u is GlUser => !!u)];
+  }
+
   async loadTopics(): Promise<TopicsConfig> {
     const s = this.settings;
     const file = s.topicsFile || 'topics.yml';
