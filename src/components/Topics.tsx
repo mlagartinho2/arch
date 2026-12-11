@@ -1054,7 +1054,10 @@ function NewCampaign({ topic, query }: { topic: Topic; query: URLSearchParams })
           </div>
           <label className="fld">
             Lead person
-            <input id="camp-lead" list="users" value={lead} onChange={(e) => setLead(e.target.value)} className={leadUnknown ? 'err' : ''} />
+            <span className="lead-pick">
+              <input id="camp-lead" list="users" value={lead} onChange={(e) => setLead(e.target.value)} className={leadUnknown ? 'err' : ''} />
+              {lead.trim() && !leadUnknown && <Who username={lead.trim().replace(/^@/, '')} />}
+            </span>
           </label>
           {check && (
             <div className="tcard check-card" id="camp-check">

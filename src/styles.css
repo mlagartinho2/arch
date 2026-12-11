@@ -812,6 +812,8 @@ a.nav-item { text-decoration: none; }
 .topic-tag.cross { color: var(--err); background: color-mix(in srgb, var(--err) 10%, transparent); }
 .topic-tag.lead { font-weight: 600; }
 .topic-tag.plain { cursor: default; }
+.lead-pick { display: flex; align-items: center; gap: 8px; }
+.lead-pick input { flex: 1; }
 .topic-tag .lead-mark { font-weight: 400; opacity: 0.8; }
 .ql-topics { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 4px 0 8px; }
 .ql-topics:empty { display: none; }
