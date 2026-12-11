@@ -74,6 +74,8 @@ export default function App() {
   const [status, setStatus] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
   const [error, setError] = useState('');
   const [items, setItems] = useState<Item[]>([]);
+  /** Project members and the people topics.yml names (Service.loadPeople), for the people list. */
+  const [people, setPeople] = useState<GlUser[]>([]);
   const [selected, setSelected] = useState<number | null>(null);
   const [nav, setNav] = useState<number[]>([]);
   const [full, setFull] = useState<{ iid: number; focus?: FullFocus } | null>(() => {
@@ -114,6 +116,7 @@ export default function App() {
   );
 
   useEffect(() => setCatalog({ loading: false }), [svc]);
+  useEffect(() => setPeople([]), [svc]);
 
   // init() already reads topics.yml; later reloads read it again, so edits to it show up on ↻.
   const firstLoad = useRef(true);
@@ -133,6 +136,8 @@ export default function App() {
     const [list] = await Promise.all([svc.loadItems(), again ? svc.loadTopics() : null]);
     writes.current++;
     setItems(list);
+    // Members and the people in topics.yml, for the people list; on every ↻, since topics.yml may have changed.
+    svc.loadPeople().then(setPeople);
     lastCheck.current = started;
     lastFull.current = started.getTime();
     failures.current = 0;
@@ -290,22 +295,23 @@ export default function App() {
 
   const me = status === 'ready' && svc ? svc.me.username : '';
   const users = useMemo(() => {
-    const s = new Set<string>();
+    const s = new Set<string>(people.map((u) => u.username));
     items.forEach((i) => {
       if (i.assignee) s.add(i.assignee.username);
       s.add(i.author.username);
     });
     return [...s].sort();
-  }, [items]);
+  }, [items, people]);
   const userMap = useMemo(() => {
     const m = new Map<string, GlUser>();
+    people.forEach((u) => m.set(u.username, u));
     if (svc && status === 'ready') m.set(svc.me.username, svc.me);
     items.forEach((i) => {
       if (i.assignee) m.set(i.assignee.username, i.assignee);
       m.set(i.author.username, i.author);
     });
     return m;
-  }, [items, svc, status]);
+  }, [items, people, svc, status]);
 
   const ctx: Ctx | null =
     svc && status === 'ready'

@@ -62,6 +62,9 @@ test.describe('topics', () => {
     await expect(page.locator('#camp-title')).toHaveValue('Replace Node 18 base images');
     // The people list shows names; the lead field shows the chosen person's name next to the username.
     await expect(page.locator('#users option[value="daniel.frei"]')).toHaveAttribute('label', 'Daniel Frei');
+    // It holds every project member, not only people already on issues.
+    await expect(page.locator('#users option')).toHaveCount(9);
+    await expect(page.locator('#users option[value="elena.meier"]')).toHaveAttribute('label', 'Elena Meier'); // a member on no issue
     await expect(page.locator('.lead-pick .who')).toContainText('Daniel Frei');
     await page.locator('.topic-pick .chip', { hasText: 'Frontends (React)' }).click();
     await page.locator('.team-pick-row[data-team="Lending"] input[type="checkbox"]').uncheck();

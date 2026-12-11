@@ -138,6 +138,14 @@ export function parseTopicsYaml(text: string): TopicsConfig {
   return { topics, teams, problems };
 }
 
+/** Everyone topics.yml names (SMEs, deputies, team contacts), each once, in order of appearance. */
+export function topicsPeople(cfg: Pick<TopicsConfig, 'topics' | 'teams'>): string[] {
+  const out = new Set<string>();
+  for (const t of cfg.topics) for (const u of [t.sme, t.deputy]) if (u) out.add(u);
+  for (const t of cfg.teams) for (const u of Object.values(t.contacts)) if (u) out.add(u);
+  return [...out];
+}
+
 // ---------- topics on items: labels ----------
 
 export const leadLabel = (id: string) => `topic::${id}`;
