@@ -111,14 +111,26 @@ function Who({ username, size = 20, suffix }: { username?: string; size?: number
   );
 }
 
-export function TopicTag({ topic, lead }: { topic: Topic | string; lead?: boolean }) {
+/** A domain's tag; a link to its page, except `plain` (inside a form, where leaving would lose what was typed). */
+export function TopicTag({ topic, lead, plain }: { topic: Topic | string; lead?: boolean; plain?: boolean }) {
   const { svc } = useApp();
   const t = typeof topic === 'string' ? svc.topics.topics.find((x) => x.id === topic) : topic;
   const name = t?.name ?? String(topic);
-  return (
-    <a className={`topic-tag${lead ? ' lead' : ''}${t?.kind === 'cross-cutting' ? ' cross' : ''}`} href={topicHref(t?.id ?? String(topic))} title={lead ? 'Lead domain' : 'Related domain'}>
+  const className = `topic-tag${lead ? ' lead' : ''}${t?.kind === 'cross-cutting' ? ' cross' : ''}${plain ? ' plain' : ''}`;
+  const title = lead ? 'Lead domain' : 'Related domain';
+  const body = (
+    <>
       {name}
       {lead && <span className="lead-mark"> · lead</span>}
+    </>
+  );
+  return plain ? (
+    <span className={className} title={title}>
+      {body}
+    </span>
+  ) : (
+    <a className={className} href={topicHref(t?.id ?? String(topic))} title={title}>
+      {body}
     </a>
   );
 }
@@ -1029,7 +1041,7 @@ function NewCampaign({ topic, query }: { topic: Topic; query: URLSearchParams })
           <div className="fld">
             Domains
             <span className="topic-pick">
-              <TopicTag topic={topic} lead />
+              <TopicTag topic={topic} lead plain />
               {all
                 .filter((t) => t.id !== topic.id)
                 .map((t) => (

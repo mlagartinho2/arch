@@ -57,6 +57,9 @@ test.describe('topics', () => {
     await page.locator('#new-campaign').click();
     await expect(page.locator('#camp-create')).toBeDisabled();
     await page.locator('#camp-title').fill('Replace Node 18 base images');
+    // The lead domain's tag is not a link here: clicking it keeps the form and what was typed.
+    await page.locator('.topic-pick .topic-tag.lead').click();
+    await expect(page.locator('#camp-title')).toHaveValue('Replace Node 18 base images');
     await page.locator('.topic-pick .chip', { hasText: 'Frontends (React)' }).click();
     await page.locator('.team-pick-row[data-team="Lending"] input[type="checkbox"]').uncheck();
     await typeAtEnd(page, 'camp-editor', 'Move to Node 22');
