@@ -116,6 +116,23 @@ test.describe('rich text descriptions', () => {
     expect((await demo.issue(8)).description).toBe('> [!WARNING]\n> Check first.\n\n<details>\n<summary>Why</summary>\n\nBecause.\n\n</details>\n\n```typescript\nlet a = 1\n```\n\nSee docs.\n<!-- fu:meeting=1 -->\n');
   });
 
+  test('a new initiative or campaign can be written in rich text; its text goes to every team issue', async ({ page, demo }) => {
+    await page.goto('/#/topics/java');
+    await page.locator('#new-campaign').click();
+    await page.locator('#camp-title').fill('Adopt virtual threads');
+    await page.locator('#camp-mode button', { hasText: 'Rich text' }).click();
+    const ed = page.locator('#camp-rich .ProseMirror');
+    await expect(ed.locator('h2').first()).toHaveText('Why');
+    await ed.locator('p').first().click();
+    await page.keyboard.type('Fewer **blocked** threads ');
+    await page.locator('#camp-mode button', { hasText: 'Markdown' }).click();
+    await expect(page.locator('#camp-editor .cm-content')).toContainText('Fewer **blocked** threads');
+    await page.locator('#camp-create').click();
+    await expect(page.locator('#campaign-page')).toBeVisible();
+    expect((await demo.issueByTitle('Adopt virtual threads'))!.description).toContain('Fewer **blocked** threads');
+    expect((await demo.issueByTitle('Cards: Adopt virtual threads'))!.description).toContain('Fewer **blocked** threads');
+  });
+
   test('comments and standards can be written in rich text', async ({ page, demo }) => {
     await page.goto('/#/item/8');
     await page.locator('#comment-mode button', { hasText: 'Rich text' }).click();
