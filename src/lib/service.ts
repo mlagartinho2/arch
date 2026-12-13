@@ -248,9 +248,9 @@ export class Service {
   }
 
   private async readGroupPlan(path: string, team: string | null, incs: Increment[], got: Map<Increment, { issues: PlanIssue[]; problems: string[] }>) {
-    type Res = { group: Record<string, GqlEpicPage> | null };
+    type Res = { currentUser?: { username: string } | null; group: Record<string, GqlEpicPage> | null };
     const { data, errors } = await this.gl.graphql<Res>(epicsQuery(incs), { group: path });
-    if (!data.group) throw new Error(errors?.join('; ') || `group not found or not visible to you`);
+    if (!data.group) throw new Error(errors?.join('; ') || (await this.whyNoGroup(path, !!data.currentUser)));
     for (const [n, inc] of incs.entries()) {
       let page: GqlEpicPage | undefined = data.group[`i${n}`];
       for (let guard = 0; page && guard < 20; guard++) {
@@ -261,6 +261,20 @@ export class Service {
       }
     }
     if (errors?.length) for (const inc of incs) got.get(inc)!.problems.push(`${path}: ${errors.join('; ')}`);
+  }
+
+  /** Explains a group GraphQL didn't return: not signed in, no such path, or found by REST but not by GraphQL. */
+  private async whyNoGroup(path: string, signedIn: boolean): Promise<string> {
+    if (!signedIn)
+      return "GitLab's GraphQL API answered as if you weren't signed in, so it shows no private group. Check that your token has the api or read_api scope.";
+    try {
+      const g = await this.gl.group(path);
+      return `GitLab knows the group (${g.full_path}), but its GraphQL API didn't return it. Check that it's spelled with the same letters as its URL.`;
+    } catch (e) {
+      if (e instanceof GitLabError && e.status === 404)
+        return `no group "${path}" that you can see. Use the path from the group's URL, e.g. acme/architecture for https://gitlab.example.com/acme/architecture (or …/groups/acme/architecture).`;
+      return `group not found by GraphQL (${(e as Error).message})`;
+    }
   }
 
   crews(category?: string): Crew[] {

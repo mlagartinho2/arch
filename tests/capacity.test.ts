@@ -14,6 +14,7 @@ import {
   issueStatus,
   loadBand,
   loadMarkdown,
+  normalizeGroupPath,
   parseShare,
   personLoad,
   planIssuesFromEpics,
@@ -236,7 +237,30 @@ describe('reading the plan from GitLab (GraphQL)', () => {
     const { svc } = await setup();
     svc.topics = { ...svc.topics, teams: [...svc.topics.teams, { name: 'Ghost', group: 'platform/ghost', contacts: {} }] };
     const plan = await svc.loadPlan(['26Q4']);
-    expect(plan.problems).toEqual(['platform/ghost: group not found or not visible to you']);
+    expect(plan.problems).toHaveLength(1);
+    expect(plan.problems[0]).toMatch(/^platform\/ghost: no group "platform\/ghost" that you can see\. Use the path from the group's URL/);
     expect(plan.issues.length).toBeGreaterThan(30);
+  });
+
+  it('sends the token as PRIVATE-TOKEN, like the REST calls, and says when GraphQL answered as nobody', async () => {
+    const headers: Record<string, string>[] = [];
+    const { svc } = await setup((f) => async (input, init) => {
+      if (!input.endsWith('/api/graphql')) return f(input, init);
+      headers.push(init?.headers as Record<string, string>);
+      // What GitLab does when a proxy drops the token: private groups come back as null, with no error.
+      return new Response(JSON.stringify({ data: { currentUser: null, group: null } }), { status: 200 });
+    });
+    const plan = await svc.loadPlan(['26Q4']);
+    expect(headers[0]['PRIVATE-TOKEN']).toBe('t');
+    expect(headers[0].Authorization).toBeUndefined();
+    expect(plan.problems[0]).toContain("answered as if you weren't signed in");
+  });
+
+  it('accepts group paths as people paste them', () => {
+    for (const v of ['acme/architecture', '/acme/architecture/', '@acme/architecture', 'groups/acme/architecture', 'https://gitlab.example.com/groups/acme/architecture', 'https://gitlab.example.com/groups/acme/architecture/-/epics?label_name=x', 'https://gitlab.example.com/acme/architecture'])
+      expect(normalizeGroupPath(v)).toBe('acme/architecture');
+    const cfg = parseTopicsYaml('topics:\n  - { id: java, name: Java }\nteams:\n  - { name: Payments, group: https://g.example.com/groups/platform/crew-payments }\ncapacity:\n  group: groups/acme/architecture\n  people:\n    - { user: a, days: 60 }\n');
+    expect(cfg.capacity!.group).toBe('acme/architecture');
+    expect(cfg.teams[0].group).toBe('platform/crew-payments');
   });
 });

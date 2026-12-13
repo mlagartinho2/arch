@@ -152,11 +152,19 @@ export class GitLab {
    * partial data with errors is returned with the errors, so one bad group doesn't hide the others.
    */
   async graphql<T>(query: string, variables: Record<string, unknown> = {}): Promise<{ data: T; errors?: string[] }> {
-    const res = await this.fetchFn(`${this.baseUrl}/api/graphql`, {
+    let res: Response;
+    try {
+      res = await this.fetchFn(`${this.baseUrl}/api/graphql`, {
       method: 'POST',
-      headers: { Authorization: `Bearer ${this.token}`, 'Content-Type': 'application/json' },
+      // The same header as the REST calls: some company proxies drop or replace an Authorization header, and GraphQL
+      // then answers as if nobody were signed in (private groups come back as null, with no error).
+      headers: { 'PRIVATE-TOKEN': this.token, 'Content-Type': 'application/json' },
       body: JSON.stringify({ query, variables }),
-    });
+      });
+    } catch (e) {
+      // The browser refused or lost the request (a proxy, CORS on /api/graphql, the network): say which API.
+      throw new GitLabError(0, `couldn't reach GitLab's GraphQL API at ${this.baseUrl}/api/graphql (${(e as Error).message})`);
+    }
     if (!res.ok) throw new GitLabError(res.status, `POST /api/graphql: ${res.status} ${res.statusText}`);
     const j = (await res.json()) as { data?: T; errors?: { message: string }[] };
     const errors = j.errors?.map((e) => e.message);
@@ -183,6 +191,11 @@ export class GitLab {
     const found = list[0] ?? null;
     this.userCache.set(u, found);
     return found;
+  }
+
+  /** A group by its full path (to tell "no such group" from "GraphQL can't see it"). */
+  group(path: string) {
+    return this.get<{ id: number; full_path: string; web_url: string }>(`/groups/${GitLab.pid(path)}`);
   }
 
   /** Projects of a group and its subgroups (not archived). */
