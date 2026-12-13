@@ -16,7 +16,7 @@ import {
   type ComponentScan,
   type Tech,
 } from './components';
-import { epicsQuery, planIssuesFromEpics, type GqlEpicPage, type Increment, type PlanIssue } from './capacity';
+import { epicsQuery, overviewSlug, planIssuesFromEpics, type GqlEpicPage, type Increment, type PlanIssue } from './capacity';
 import {
   EMPTY_TOPICS,
   campaignDescription,
@@ -261,6 +261,33 @@ export class Service {
       }
     }
     if (errors?.length) for (const inc of incs) got.get(inc)!.problems.push(`${path}: ${errors.join('; ')}`);
+  }
+
+  /**
+   * Writes the capacity overview to the wiki of the team's own group (`capacity.group`; group wikis need Premium),
+   * page `capacity/<scope>`: replaced when it exists, so the wiki history keeps the earlier versions. Returns its URL.
+   */
+  async publishOverview(key: string, content: string): Promise<string> {
+    const group = this.topics.capacity?.group;
+    if (!group) throw new Error('Set capacity.group in topics.yml: the overview is published to that group\'s wiki.');
+    const t = { kind: 'group', path: group } as const;
+    const slug = overviewSlug(key);
+    let exists = true;
+    try {
+      await this.gl.wikiPage(t, slug);
+    } catch (e) {
+      if (e instanceof GitLabError && e.status === 404) exists = false;
+      else throw e;
+    }
+    try {
+      if (exists) await this.gl.updateWikiPage(t, slug, { title: slug, content });
+      else await this.gl.createWikiPage(t, { title: slug, content });
+    } catch (e) {
+      if (e instanceof GitLabError && (e.status === 403 || e.status === 404))
+        throw new Error(`GitLab didn't let you write the wiki of ${group} (${e.status}). Group wikis need Premium and at least the Developer role (or Maintainer, depending on the group's wiki settings).`);
+      throw e;
+    }
+    return this.gl.wikiUrl(t, slug);
   }
 
   /** Explains a group GraphQL didn't return: not signed in, no such path, or found by REST but not by GraphQL. */

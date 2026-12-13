@@ -38,6 +38,9 @@ test.describe('navigation', () => {
     await page.keyboard.press('b');
     await expect(page).toHaveURL(/#\/board$/);
     await page.keyboard.press('g');
+    await page.keyboard.press('c');
+    await expect(page).toHaveURL(/#\/overview$/);
+    await page.keyboard.press('g');
     await page.keyboard.press('m');
     await expect(page).toHaveURL(/#\/mine$/);
     await expect(page.locator('[data-nav="mine"]')).toHaveClass(/active/);

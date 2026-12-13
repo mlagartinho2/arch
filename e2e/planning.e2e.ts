@@ -57,4 +57,24 @@ test.describe('capacity planner', () => {
     await page.locator('[data-by="epic"]').click();
     await expect(board.locator('.pb-lane[data-lane*="epics"]').first()).toBeVisible();
   });
+
+  test('capacity overview: where the days go, our initiatives, and Publish to wiki', async ({ page }) => {
+    await page.locator('[data-nav="overview"]').click();
+    await expect(page).toHaveURL(/#\/overview$/);
+    await expect(page.locator('#ov-capacity')).toContainText('430');
+    await expect(page.locator('#ov-over')).toContainText('Lukas Brunner');
+    await expect(page.locator('#ov-where [data-seg]')).toHaveCount(5); // ours, teams, reserve, free, over
+    await expect(page.locator('#ov-supported .hbar-row')).toHaveCount(5);
+    await expect(page.locator('#ov-initiatives tbody tr')).toHaveCount(5);
+    await expect(page.locator('#ov-initiatives tr', { hasText: 'Tomcat 9 off-boarding' })).toContainText('At risk');
+    await expect(page.locator('#ov-year .ov-col')).toHaveCount(5);
+
+    await page.locator('#publish-wiki').click();
+    await expect(page.locator('#published a')).toHaveAttribute('href', /\/groups\/architecture\/-\/wikis\/capacity\/26Q4$/);
+
+    await page.locator('#ov-year .ov-col[data-inc="27Q1"]').click();
+    await expect(page).toHaveURL(/#\/overview\/27Q1$/);
+    await expect(page.locator('#published')).toHaveCount(0);
+    await expect(page.locator('#ov-initiatives tbody tr')).toHaveCount(2);
+  });
 });

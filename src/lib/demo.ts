@@ -105,11 +105,13 @@ interface FakeEpic {
   iid: number;
   title: string;
   labels: string[];
+  /** Health status (Ultimate): onTrack, needsAttention, atRisk */
+  health?: string;
   children: FakeWorkItem[];
 }
 
 const BASE = 'https://gitlab.demo.local';
-const STORE_KEY = 'arch.demo-db.v5';
+const STORE_KEY = 'arch.demo-db.v6';
 
 const users: GlUser[] = [
   { id: 1, username: 'marco', name: 'Marco' },
@@ -633,10 +635,17 @@ function seedEpics(today: string): FakeEpic[] {
   ];
   let iid = 0;
   const per: Record<string, number> = {};
+  const HEALTH: Record<string, string> = {
+    'Event-driven integration (Kafka)': 'onTrack',
+    'API error format v2 rollout': 'onTrack',
+    'Container image hardening': 'needsAttention',
+    'Tomcat 9 off-boarding': 'atRisk',
+  };
   return E.map(([group, inc, title, children]) => ({
     group,
     iid: ++iid,
     title,
+    ...(group === 'architecture' && inc === 0 && HEALTH[title] ? { health: HEALTH[title] } : {}),
     labels: [`Increment::${quarter(today, inc)}`],
     children: children.map(([t, who, weight, st]) => ({
       iid: (per[group] = (per[group] ?? 0) + 1),
@@ -723,6 +732,7 @@ export function createFakeGitLab(initial?: Db, persist = false) {
           webUrl: `${BASE}/groups/${e.group}/-/epics/${e.iid}`,
           widgets: [
             { labels: { nodes: e.labels.map((title) => ({ title })) } },
+            { healthStatus: e.health ?? null },
             {
               children: {
                 nodes: e.children.map((c) => ({

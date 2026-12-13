@@ -1058,3 +1058,47 @@ span.who { display: inline-flex; align-items: center; gap: 6px; }
 }
 .cap-tag.inc { background: color-mix(in srgb, #7c3aed 14%, transparent); color: #7c3aed; }
 .scope-picker { display: flex; align-items: center; gap: 8px; }
+/* capacity overview (v0.20) */
+#cap-overview .banner.ok { margin: 0 0 12px; }
+#cap-overview .stats { margin-bottom: 14px; }
+#cap-overview > .tcard { margin-bottom: 14px; }
+.ov-stack { display: flex; gap: 2px; align-items: flex-start; }
+.ov-seg { display: flex; flex-direction: column; min-width: 0; font-size: 12px; }
+.ov-seg i { display: block; height: 32px; line-height: 32px; text-align: center; font-style: normal; font-weight: 600; font-size: 12px; color: #fff; border-radius: 0; overflow: hidden; white-space: nowrap; }
+.ov-seg:first-child i { border-radius: 4px 0 0 4px; }
+.ov-seg:last-child i { border-radius: 0 4px 4px 0; }
+.ov-seg b { margin-top: 6px; font-variant-numeric: tabular-nums; }
+.ov-seg span { color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-right: 6px; }
+.ov-seg.own i { background: var(--cap-own); }
+.ov-seg.team i { background: var(--cap-team); }
+.ov-seg.res i { color: var(--ink-2); background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--ink-3) 30%, var(--panel)) 0 4px, var(--panel) 4px 8px); border: 1px solid var(--line); box-sizing: border-box; }
+.ov-seg.free i { color: var(--ok); background: color-mix(in srgb, var(--ok) 14%, var(--panel)); }
+.ov-seg.over i { background: repeating-linear-gradient(45deg, var(--err) 0 4px, color-mix(in srgb, var(--err) 55%, var(--panel)) 4px 8px); }
+.ov-cols { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-bottom: 14px; align-items: start; }
+.ov-cols h4, #cap-overview > .tcard h4 { margin: 0 0 6px; font-size: 13px; }
+.ov-dbar { display: flex; gap: 2px; height: 10px; }
+.ov-dbar i { display: block; height: 100%; border-radius: 3px; }
+.ov-dbar i.own { background: var(--cap-own); }
+.ov-dbar i.team { background: var(--cap-team); }
+.ov-year { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; }
+.ov-col { display: flex; flex-direction: column; align-items: center; gap: 2px; color: inherit; text-decoration: none; padding: 4px 2px; border-radius: 6px; font-size: 12px; text-align: center; }
+.ov-col:hover { background: var(--line-2); }
+.ov-col.sel { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 35%, transparent); }
+.ov-col-plot { position: relative; height: 150px; width: 100%; display: flex; align-items: flex-end; justify-content: center; }
+.ov-col-bar { width: 70%; display: flex; flex-direction: column; justify-content: flex-end; gap: 2px; height: 100%; }
+.ov-col-bar i { display: block; width: 100%; }
+.ov-col-bar i.team { background: var(--cap-team); border-radius: 4px 4px 0 0; }
+.ov-col-bar i.own { background: var(--cap-own); }
+.ov-avail { position: absolute; left: 0; right: 0; border-top: 2px dashed var(--ink-2); z-index: 1; }
+.ov-prog { display: inline-block; width: 90px; height: 6px; border-radius: 3px; background: var(--line-2); margin-right: 8px; vertical-align: middle; overflow: hidden; }
+.ov-prog i { display: block; height: 100%; background: var(--ok); }
+.ov-init .cap-tag { margin-left: 6px; }
+.health { font-weight: 600; font-size: 12px; }
+.health::before { margin-right: 4px; }
+.health.onTrack { color: var(--ok); }
+.health.onTrack::before { content: '●'; }
+.health.needsAttention { color: var(--warn); }
+.health.needsAttention::before { content: '▲'; }
+.health.atRisk { color: var(--err); }
+.health.atRisk::before { content: '■'; }
+@media (max-width: 1100px) { .ov-cols { grid-template-columns: 1fr; } }

@@ -1,9 +1,13 @@
-/* Capacity planner (v0.19, read-only): Team load, one person's view and the team board. Data: Service.loadPlan (GraphQL). */
+/* Capacity planner (v0.19, read-only): Capacity overview (v0.20), Team load, one person's view and the team board. Data: Service.loadPlan (GraphQL). */
 import { useEffect, useMemo, useState } from 'react';
 import {
+  HEALTH_LABEL,
   STATUSES,
   STATUS_LABEL,
+  capacityOverview,
   daysByTeam,
+  incrementBars,
+  overviewMarkdown,
   fmtDays,
   incrementDates,
   incrementOf,
@@ -110,7 +114,7 @@ function NoCapacity() {
  * Increments to show: a click picks one, Ctrl/⌘/Shift-click adds or removes one, **Now** is the current increment
  * plus everything in progress in other increments (work started early, or carried over). `base` is the route.
  */
-function ScopePicker({ scope, base, user }: { scope: Scope; base: 'load' | 'board'; user?: string }) {
+function ScopePicker({ scope, base, user }: { scope: Scope; base: 'overview' | 'load' | 'board'; user?: string }) {
   const { today } = useApp();
   const cur = incrementOf(today);
   const win = incrementWindow(today);
@@ -186,6 +190,283 @@ const Pct = ({ pct }: { pct: number }) => <span className={`pct ${loadBand(pct)}
 const TeamTag = ({ team }: { team: string | null }) => (team === null ? <span className="cap-tag own">ours</span> : <span className="cap-tag team">{team}</span>);
 
 const Weight = ({ i }: { i: PlanIssue }) => (i.weight === undefined ? <span className="cap-tag unsized">no weight</span> : <span className="num">{fmtDays(i.weight)}</span>);
+
+// ---------- capacity overview (for management, v0.20) ----------
+
+/** A person's domains for "By domain": where they are SME, else where they are deputy. */
+function useDomainsOf() {
+  const { svc } = useApp();
+  return (u: string) => {
+    const sme = svc.topics.topics.filter((t) => t.sme === u).map((t) => t.name);
+    return sme.length ? sme : svc.topics.topics.filter((t) => t.deputy === u).map((t) => t.name);
+  };
+}
+
+const pad = (n: number) => String(n).padStart(2, '0');
+
+export function OverviewView() {
+  const { svc, today, toast } = useApp();
+  const hash = useHash();
+  const person = usePerson();
+  const domainsOf = useDomainsOf();
+  const cfg = svc.topics.capacity;
+  const [part] = routeParts(hash, 'overview');
+  const scope = parseScope(part, today);
+  const key = scopeKey(scope, today);
+  const label = scopeLabel(scope, today);
+  const win = incrementWindow(today);
+  // The whole window is read for "Quarters at a glance": still one request per group.
+  const plan = usePlan([...new Set([...win, ...scope.incs])].sort());
+  const [pub, setPub] = useState<{ busy?: boolean; url?: string; key?: string; error?: string }>({});
+  const ov = useMemo(() => (cfg && plan.load ? capacityOverview(cfg, scope, plan.load.issues, domainsOf) : null), [cfg, key, plan.load]);
+  const bars = useMemo(() => (cfg && plan.load ? incrementBars(cfg, win, plan.load.issues) : []), [cfg, plan.load, win.join()]);
+  if (!cfg) return <NoCapacity />;
+  const markdown = () => {
+    const d = new Date();
+    return overviewMarkdown(ov!, {
+      label,
+      bars,
+      name: (u) => person(u).name,
+      when: `${today} ${pad(d.getHours())}:${pad(d.getMinutes())}`,
+      people: cfg.people.length,
+    });
+  };
+  const copy = async () => {
+    if (!ov) return;
+    await navigator.clipboard.writeText(markdown());
+    toast('Capacity overview copied as Markdown');
+  };
+  const publish = async () => {
+    if (!ov) return;
+    setPub({ busy: true });
+    try {
+      const url = await svc.publishOverview(key, markdown());
+      setPub({ url, key });
+      toast('Published to the wiki');
+    } catch (e) {
+      setPub({ error: (e as Error).message });
+    }
+  };
+  const t = ov?.load;
+  const total = t ? Math.max(t.days + ov!.overBy, 1) : 1;
+  const seg = (n: number) => `${(n / total) * 100}%`;
+  const ofDays = (n: number) => (t && t.days ? Math.round((n / t.days) * 100) : 0);
+  const maxDom = Math.max(...(ov?.byDomain.map((d) => d.own + d.team) ?? []), 1);
+  const maxTeam = Math.max(...(ov?.byTeam.map((d) => d.days) ?? []), 1);
+  const maxBar = Math.max(...bars.map((b) => Math.max(b.available, b.booked)), 1);
+  const cur = incrementOf(today);
+  const slug = key.replace(/\+/g, '-');
+
+  return (
+    <div id="cap-overview">
+      <div className="topics-head">
+        <span className="muted">
+          Architecture team · {cfg.people.length} people · {scope.incs.length === 1 && !scope.inProgress ? incTitle(scope.incs[0]) : label}
+        </span>
+        <ScopePicker scope={scope} base="overview" />
+        <button type="button" className="ghost sm" onClick={copy} disabled={!ov}>
+          Copy as Markdown
+        </button>
+        <button
+          type="button"
+          className="primary sm"
+          id="publish-wiki"
+          onClick={publish}
+          disabled={!ov || pub.busy || !cfg.group}
+          title={cfg.group ? `Writes the page capacity/${slug} in the wiki of ${cfg.group}` : 'Set capacity.group in topics.yml first'}
+        >
+          {pub.busy ? 'Publishing…' : 'Publish to wiki'}
+        </button>
+      </div>
+      {pub.url && pub.key === key && (
+        <div className="banner ok" id="published">
+          <span>
+            Published for {label}: management can read it in GitLab without Arch.{' '}
+            <a href={pub.url} target="_blank" rel="noreferrer">
+              Open the wiki page ↗
+            </a>
+          </span>
+        </div>
+      )}
+      {pub.error && <div className="banner err">Couldn't publish: {pub.error}</div>}
+      <Problems plan={plan} />
+      {!ov || !t ? (
+        !plan.error && (
+          <div className="loading-inline">
+            <span className="spinner" /> Reading the epics of {label}…
+          </div>
+        )
+      ) : (
+        <>
+          <div className="stats" style={{ gridTemplateColumns: 'repeat(4, 1fr)' }}>
+            <div className="stat" id="ov-capacity">
+              <b>
+                {Math.round(t.days)} <small>days</small>
+              </b>
+              <span>
+                team capacity in {label} ({cfg.people.length} people)
+              </span>
+            </div>
+            <div className="stat" id="ov-planned">
+              <b>
+                {Math.round(t.booked)} <small>of {Math.round(t.available)} days</small>
+              </b>
+              <span>planned work ({t.pct}% of what's left after the reserve)</span>
+            </div>
+            <div className="stat" id="ov-teams">
+              <b>{ov.teamPct}%</b>
+              <span>of planned work goes to other teams' deliverables</span>
+            </div>
+            <div className={`stat ${t.over.length ? 'stat-alert' : ''}`} id="ov-over">
+              <b>
+                {t.over.length} <small>{t.over.length === 1 ? 'person' : 'people'}</small>
+              </b>
+              <span>{t.over.length ? `over capacity: ${t.over.map((u) => person(u).name).join(', ')}` : 'over capacity'}</span>
+            </div>
+          </div>
+
+          <div className="tcard" id="ov-where">
+            <h4>Where the capacity goes · {label}</h4>
+            <div
+              className="ov-stack"
+              role="img"
+              aria-label={`Our initiatives ${fmtDays(t.own)}, other teams ${fmtDays(t.team)}, reserve ${fmtDays(t.reserveDays)}, not yet planned ${fmtDays(ov.free)}`}
+            >
+              {[
+                { k: 'own', n: t.own, l: 'our initiatives' },
+                { k: 'team', n: t.team, l: "other teams' deliverables" },
+                { k: 'res', n: t.reserveDays, l: 'reserve: rounds, reviews, standards, meetings' },
+                { k: 'free', n: ov.free, l: 'not yet planned' },
+                { k: 'over', n: ov.overBy, l: 'over' },
+              ]
+                .filter((x) => x.n > 0)
+                .map((x) => (
+                  <div key={x.k} className={`ov-seg ${x.k}`} style={{ width: seg(x.n) }} title={`${x.l}: ${fmtDays(x.n)}`} data-seg={x.k}>
+                    <i>{x.k === 'over' ? '' : `${ofDays(x.n)}%`}</i>
+                    <b>{fmtDays(x.n)}</b>
+                    <span>{x.l}</span>
+                  </div>
+                ))}
+            </div>
+          </div>
+
+          <div className="ov-cols">
+            <div className="tcard" id="ov-domains">
+              <h4>By domain</h4>
+              {ov.byDomain.length ? (
+                ov.byDomain.map((d) => (
+                  <div key={d.name} className="hbar-row" title={`${d.name}: our initiatives ${fmtDays(d.own)}, other teams ${fmtDays(d.team)}`}>
+                    <span>{d.name}</span>
+                    <div className="ov-dbar">
+                      <i className="own" style={{ width: `${(d.own / maxDom) * 100}%` }} />
+                      <i className="team" style={{ width: `${(d.team / maxDom) * 100}%` }} />
+                    </div>
+                    <span className="num muted">{fmtDays(d.own + d.team)}</span>
+                  </div>
+                ))
+              ) : (
+                <span className="muted small">Nothing planned yet.</span>
+              )}
+              <div className="cap-legend muted small">
+                <span>
+                  <i className="sw own" />
+                  our initiatives
+                </span>
+                <span>
+                  <i className="sw team" />
+                  other teams
+                </span>
+              </div>
+            </div>
+            <div className="tcard" id="ov-supported">
+              <h4>Teams we support · {fmtDays(t.team)}</h4>
+              {ov.byTeam.length ? (
+                ov.byTeam.map((x) => <HBar key={x.team} label={x.team} days={x.days} max={maxTeam} kind="team" />)
+              ) : (
+                <span className="muted small">Nothing booked on other teams' epics.</span>
+              )}
+              <p className="muted small">From the issues under each team's epics, assigned to one of us.</p>
+            </div>
+            <div className="tcard" id="ov-year">
+              <h4>Quarters at a glance · planned vs available</h4>
+              <div className="ov-year">
+                {bars.map((b) => (
+                  <a
+                    key={b.increment}
+                    className={`ov-col ${scope.incs.includes(b.increment) && !scope.inProgress ? 'sel' : ''}`}
+                    href={`#/overview/${b.increment}`}
+                    data-inc={b.increment}
+                    title={`${b.increment}: ${fmtDays(b.booked)} planned of ${fmtDays(b.available)} available (our initiatives ${fmtDays(b.own)}, other teams ${fmtDays(b.team)})`}
+                  >
+                    <div className="ov-col-plot">
+                      <div className="ov-avail" style={{ bottom: `${(b.available / maxBar) * 100}%` }} />
+                      <div className="ov-col-bar">
+                        <i className="team" style={{ height: `${(b.team / maxBar) * 100}%` }} />
+                        <i className="own" style={{ height: `${(b.own / maxBar) * 100}%` }} />
+                      </div>
+                    </div>
+                    <b>{b.increment}</b>
+                    <span className="muted small">
+                      <Pct pct={b.pct} /> planned{b.increment === cur ? ' · now' : ''}
+                    </span>
+                  </a>
+                ))}
+              </div>
+              <p className="muted small">Line: available days after the reserve. Later quarters fill up as teams plan their epics.</p>
+            </div>
+          </div>
+
+          <div className="tcard" id="ov-initiatives">
+            <h4>Our initiatives · {label}</h4>
+            {ov.initiatives.length ? (
+              <table className="load-table ov-init">
+                <thead>
+                  <tr>
+                    <th>Epic ({cfg.group})</th>
+                    <th className="num">Planned</th>
+                    <th>Done (closed weight)</th>
+                    <th>Health</th>
+                    <th>People</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {ov.initiatives.map((i) => (
+                    <tr key={i.epic.webUrl}>
+                      <td>
+                        <a href={i.epic.webUrl} target="_blank" rel="noreferrer">
+                          {i.epic.title}
+                        </a>
+                        {scope.incs.length > 1 && <span className="cap-tag inc">{i.epic.increment}</span>}
+                      </td>
+                      <td className="num">
+                        {fmtDays(i.planned)}
+                        {i.unsized ? <span className="cap-tag unsized">+{i.unsized} unsized</span> : null}
+                      </td>
+                      <td>
+                        <span className="ov-prog">
+                          <i style={{ width: `${i.pct}%` }} />
+                        </span>
+                        <span className="muted small num">{i.pct}%</span>
+                      </td>
+                      <td>{i.epic.health ? <span className={`health ${i.epic.health}`}>{HEALTH_LABEL[i.epic.health]}</span> : <span className="muted">—</span>}</td>
+                      <td className="muted small">{i.people.map((u) => person(u).name.split(' ')[0]).join(', ')}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            ) : (
+              <span className="muted small">No work on our own epics in {label}.</span>
+            )}
+          </div>
+          <p className="muted small">
+            Same numbers as Team load, added up. <b>Publish to wiki</b> writes this page as <code>capacity/{slug}</code> in the wiki of {cfg.group}, so
+            management reads it in GitLab without Arch; publishing again replaces it and the wiki keeps the history.
+          </p>
+        </>
+      )}
+    </div>
+  );
+}
 
 // ---------- Team load ----------
 
