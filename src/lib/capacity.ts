@@ -122,6 +122,19 @@ export function incrementFromLabels(labels: string[]): Increment | undefined {
 
 // ---------- topics.yml: the capacity block ----------
 
+/**
+ * A group's full path as GraphQL wants it: "acme/architecture". Also accepts what people paste: the group's URL
+ * (https://gitlab.example.com/groups/acme/architecture/-/epics), a leading "groups/", "@" or slashes.
+ */
+export function normalizeGroupPath(v: string): string {
+  let s = v.trim().replace(/^@/, '');
+  s = s.replace(/^https?:\/\/[^/]+/i, '');
+  s = s.replace(/\/-\/.*$/, '');
+  s = s.replace(/^\/+|\/+$/g, '');
+  s = s.replace(/^groups\//, '');
+  return s;
+}
+
 const str = (v: unknown) => (typeof v === 'string' ? v.trim() : typeof v === 'number' ? String(v) : '');
 
 /** "30%", "30" or "0.3" → 0.3. Undefined when empty or not a share between 0 and 100%. */
@@ -174,7 +187,7 @@ export function parseCapacity(raw: unknown, problems: string[]): CapacityConfig 
     people.push({ username, days: Number.isFinite(days) && days > 0 ? days : 0, reserve: own });
   }
   if (!people.length) problems.push('capacity: lists no people');
-  return { group: str(c.group).replace(/^@/, '') || undefined, reserve, people };
+  return { group: normalizeGroupPath(str(c.group)) || undefined, reserve, people };
 }
 
 // ---------- issues ----------
@@ -351,6 +364,7 @@ export function epicsQuery(incs: Increment[], paged = false): string {
     )
     .join('\n');
   return `query ArchIncrementEpics($group: ID!${paged ? ', $after: String' : ''}) {
+  currentUser { username }
   group(fullPath: $group) {
 ${fields}
   }

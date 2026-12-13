@@ -3,7 +3,7 @@
 import { parse } from 'yaml';
 import { checkLabel, parseBaseline, type Baseline, type Tech } from './components';
 import { addDays } from './dates';
-import { parseCapacity, type CapacityConfig } from './capacity';
+import { normalizeGroupPath, parseCapacity, type CapacityConfig } from './capacity';
 import { getMarker, isOverdue, setMarker, type Item } from './model';
 
 export type TopicKind = 'decentral' | 'cross-cutting';
@@ -144,7 +144,7 @@ export function parseTopicsYaml(text: string): TopicsConfig {
       if (!topics.some((x) => x.id === k)) problems.push(`Team ${name}: contact for unknown topic "${k}"`);
       else if (user(v)) contacts[k] = user(v);
     }
-    teams.push({ name, group: str(t.group).replace(/^@/, '') || undefined, contacts });
+    teams.push({ name, group: normalizeGroupPath(str(t.group)) || undefined, contacts });
   }
   if (!topics.length) problems.push('topics.yml lists no topics');
   const capacity = parseCapacity(root.capacity, problems);

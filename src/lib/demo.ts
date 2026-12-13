@@ -708,7 +708,7 @@ export function createFakeGitLab(initial?: Db, persist = false) {
   const graphql = (query: string, vars: Record<string, unknown>) => {
     const group = String(vars.group ?? '');
     const known = db.groups.some((g) => g.full_path === group) || (db.epics ?? []).some((e) => e.group === group);
-    if (!known) return { data: { group: null } };
+    if (!known) return { data: { currentUser: { username: me.username }, group: null } };
     const after = vars.after ? Number(vars.after) : 0;
     const out: Record<string, unknown> = {};
     for (const m of query.matchAll(/(i\d+): workItems\(types: \[EPIC\], labelName: \["([^"]+)"\], first: (\d+)/g)) {
@@ -744,7 +744,7 @@ export function createFakeGitLab(initial?: Db, persist = false) {
         })),
       };
     }
-    return { data: { group: out } };
+    return { data: { currentUser: { username: me.username }, group: out } };
   };
 
   const fetchFn: FetchFn = async (input, init) => {
@@ -798,6 +798,11 @@ export function createFakeGitLab(initial?: Db, persist = false) {
     }
 
     // ---------- a group's projects (a team's components) ----------
+    if ((m = path.match(/^\/groups\/([^/]+)$/)) && method === 'GET') {
+      const dec = decodeURIComponent(m[1]);
+      const g = db.groups.find((x) => String(x.id) === dec || x.full_path === dec);
+      return g ? json({ ...g, web_url: `${BASE}/groups/${g.full_path}` }) : json({ message: '404 Group Not Found' }, 404);
+    }
     if ((m = path.match(/^\/groups\/([^/]+)\/projects$/)) && method === 'GET') {
       const dec = decodeURIComponent(m[1]);
       const g = db.groups.find((x) => String(x.id) === dec || x.full_path === dec);
