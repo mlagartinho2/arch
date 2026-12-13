@@ -3,6 +3,7 @@
 import { parse } from 'yaml';
 import { checkLabel, parseBaseline, type Baseline, type Tech } from './components';
 import { addDays } from './dates';
+import { parseCapacity, type CapacityConfig } from './capacity';
 import { getMarker, isOverdue, setMarker, type Item } from './model';
 
 export type TopicKind = 'decentral' | 'cross-cutting';
@@ -39,6 +40,8 @@ export interface Team {
 export interface TopicsConfig {
   topics: Topic[];
   teams: Team[];
+  /** The `capacity:` block (v0.19): who the capacity planner tracks; absent = no Planning screens */
+  capacity?: CapacityConfig;
   /** Set when the file is missing or can't be read; the problems found while reading it */
   missing?: boolean;
   problems: string[];
@@ -71,6 +74,15 @@ teams:
     contacts:
       java: priya.nair
       vulnerabilities: priya.nair
+
+# Optional: the capacity planner (Planning in the sidebar). Who is tracked, their days per increment and the
+# share kept back for routine work. Work is read from epics labelled Increment::YYQn in each team's group.
+capacity:
+  group: architecture/team   # your own group: its epics are your initiatives
+  reserve: 30%               # team default
+  people:
+    - { user: lukas.brunner, days: 60 }
+    - { user: priya.nair, days: 60, reserve: 40% }
 `;
 
 const ID = /^[a-z0-9][a-z0-9-]*$/;
@@ -135,12 +147,14 @@ export function parseTopicsYaml(text: string): TopicsConfig {
     teams.push({ name, group: str(t.group).replace(/^@/, '') || undefined, contacts });
   }
   if (!topics.length) problems.push('topics.yml lists no topics');
-  return { topics, teams, problems };
+  const capacity = parseCapacity(root.capacity, problems);
+  return { topics, teams, problems, ...(capacity ? { capacity } : {}) };
 }
 
 /** Everyone topics.yml names (SMEs, deputies, team contacts), each once, in order of appearance. */
-export function topicsPeople(cfg: Pick<TopicsConfig, 'topics' | 'teams'>): string[] {
+export function topicsPeople(cfg: Pick<TopicsConfig, 'topics' | 'teams'> & { capacity?: CapacityConfig }): string[] {
   const out = new Set<string>();
+  for (const p of cfg.capacity?.people ?? []) out.add(p.username);
   for (const t of cfg.topics) for (const u of [t.sme, t.deputy]) if (u) out.add(u);
   for (const t of cfg.teams) for (const u of Object.values(t.contacts)) if (u) out.add(u);
   return [...out];

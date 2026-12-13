@@ -10,7 +10,7 @@ export interface CatalogState {
   error?: string;
 }
 
-export type View = 'focus' | 'mine' | 'waiting' | 'decisions' | 'standards' | 'meetings' | 'prepare' | 'capture' | 'settings' | 'topics' | 'matrix' | 'digest';
+export type View = 'focus' | 'mine' | 'waiting' | 'decisions' | 'standards' | 'meetings' | 'prepare' | 'capture' | 'settings' | 'topics' | 'matrix' | 'digest' | 'load' | 'board';
 
 /** What the Prepare screen starts from (e.g. "next session of this meeting", "1:1 with Anna"). */
 export interface PrepPreset {
@@ -53,6 +53,8 @@ export interface Ctx {
   catalog: CatalogState;
   loadCatalog: (force?: boolean) => Promise<void>;
   run: <T>(label: string, fn: () => Promise<T>) => Promise<T | undefined>;
+  /** Goes up on every ↻: the capacity screens read their plan again (the background refresh leaves it alone) */
+  planEpoch: number;
 }
 
 export const AppCtx = createContext<Ctx | null>(null);
