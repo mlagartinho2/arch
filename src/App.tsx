@@ -20,6 +20,7 @@ import { SettingsView } from './components/SettingsView';
 import { DecisionsView, FocusView, DigestView, MeetingsView, MineView, WaitingView } from './components/Views';
 import { Standards } from './components/Standards';
 import { MatrixView, TopicsScreen, useHash } from './components/Topics';
+import { BoardView, LoadView } from './components/Planning';
 import { JUMP_KEYS, MeetingActions, Nav } from './components/Nav';
 import { KindTag } from './components/ui';
 import { ArchMark } from './components/ArchMark';
@@ -37,6 +38,8 @@ const TITLES: Record<View, string> = {
   topics: 'Domains',
   matrix: 'Team × domain',
   digest: 'Weekly digest',
+  load: 'Team load',
+  board: 'Team board',
 };
 
 function viewFromHash(fallback: View = 'focus'): View {
@@ -88,6 +91,7 @@ export default function App() {
   const [toasts, setToasts] = useState<{ id: number; msg: string; kind: 'ok' | 'err' }[]>([]);
   const [busy, setBusy] = useState(0);
   const [loadedAt, setLoadedAt] = useState<Date | null>(null);
+  const [planEpoch, setPlanEpoch] = useState(0);
   useHash(); // re-render on every hash change (sub-routes of a view)
   const today = todayIso();
   /** Time of a pending "g" (first key of a jump), 0 when none */
@@ -134,6 +138,8 @@ export default function App() {
     firstLoad.current = false;
     const started = new Date();
     const [list] = await Promise.all([svc.loadItems(), again ? svc.loadTopics() : null]);
+    svc.clearPlan();
+    setPlanEpoch((n) => n + 1);
     writes.current++;
     setItems(list);
     // Members and the people in topics.yml, for the people list; on every ↻, since topics.yml may have changed.
@@ -333,6 +339,7 @@ export default function App() {
           toast,
           go,
           run,
+          planEpoch,
           catalog,
           loadCatalog: (force) => loadCatalog(force).catch(() => undefined),
           standards: (preset) => {
@@ -484,6 +491,8 @@ export default function App() {
             {view === 'prepare' && <Prepare key={prepPreset.id} preset={prepPreset.preset} />}
             {view === 'topics' && <TopicsScreen />}
             {view === 'matrix' && <MatrixView />}
+            {view === 'load' && <LoadView />}
+            {view === 'board' && <BoardView />}
           </div>
         </main>
 

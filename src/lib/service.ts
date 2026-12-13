@@ -16,6 +16,7 @@ import {
   type ComponentScan,
   type Tech,
 } from './components';
+import { epicsQuery, planIssuesFromEpics, type GqlEpicPage, type Increment, type PlanIssue } from './capacity';
 import {
   EMPTY_TOPICS,
   campaignDescription,
@@ -54,6 +55,15 @@ export interface CampaignInput {
 }
 
 const COMPONENTS_KEY = 'arch.components.v1';
+
+/** The capacity plan read for some increments (v0.19). */
+export interface PlanLoad {
+  increments: Increment[];
+  issues: PlanIssue[];
+  /** Groups that couldn't be read, with GitLab's message */
+  problems: string[];
+  loadedAt: number;
+}
 
 /** A project by its full path, with a message that says which setting is wrong when GitLab doesn't find it. */
 export async function findProject(gl: GitLab, path: string, setting: string) {
@@ -174,6 +184,85 @@ export class Service {
    * Teams that adopt standards and take part in campaigns: from topics.yml when it lists teams, else from Settings.
    * For a standards category, the team's contact for the topic that owns the category is the usual responsible person.
    */
+  // ---------- capacity plan (v0.19): GraphQL, one request per group ----------
+
+  /** Increment → its issues, read once per reload (↻ clears it). */
+  private planCache = new Map<Increment, { issues: PlanIssue[]; problems: string[] }>();
+
+  clearPlan() {
+    this.planCache.clear();
+  }
+
+  /** The groups whose epics count: the architecture team's own (team null) and every team's group in topics.yml. */
+  planGroups(): { path: string; team: string | null }[] {
+    const cap = this.topics.capacity;
+    const out: { path: string; team: string | null }[] = [];
+    if (cap?.group) out.push({ path: cap.group, team: null });
+    for (const t of this.topics.teams) if (t.group && !out.some((g) => g.path === t.group)) out.push({ path: t.group, team: t.name });
+    return out;
+  }
+
+  /**
+   * Epics labelled with one of `incs` in every plan group, and their child issues. Each group is one GraphQL request
+   * for all the increments (aliased fields), four groups at a time; increments already read are not read again.
+   * If GitLab finds the combined query too complex, the group is read one increment per request.
+   */
+  async loadPlan(incs: Increment[], force = false): Promise<PlanLoad> {
+    if (force) this.planCache.clear();
+    const todo = incs.filter((i) => !this.planCache.has(i));
+    if (todo.length) {
+      const got = new Map<Increment, { issues: PlanIssue[]; problems: string[] }>(todo.map((i) => [i, { issues: [], problems: [] }]));
+      await pool(this.planGroups(), 4, async (g) => {
+        try {
+          await this.readGroupPlan(g.path, g.team, todo, got);
+        } catch (e) {
+          const msg = (e as Error).message;
+          if (todo.length > 1 && /complex/i.test(msg)) {
+            for (const inc of todo) {
+              try {
+                await this.readGroupPlan(g.path, g.team, [inc], got);
+              } catch (e2) {
+                got.get(inc)!.problems.push(`${g.path}: ${(e2 as Error).message}`);
+              }
+            }
+          } else for (const inc of todo) got.get(inc)!.problems.push(`${g.path}: ${msg}`);
+        }
+      });
+      for (const [inc, v] of got) this.planCache.set(inc, v);
+    }
+    const issues: PlanIssue[] = [];
+    const problems = new Set<string>();
+    const seen = new Set<string>();
+    for (const inc of incs) {
+      const v = this.planCache.get(inc)!;
+      for (const i of v.issues) {
+        // An issue under two epics of the same increment counts once.
+        const k = `${inc}|${i.key}`;
+        if (seen.has(k)) continue;
+        seen.add(k);
+        issues.push(i);
+      }
+      v.problems.forEach((p) => problems.add(p));
+    }
+    return { increments: incs, issues, problems: [...problems], loadedAt: Date.now() };
+  }
+
+  private async readGroupPlan(path: string, team: string | null, incs: Increment[], got: Map<Increment, { issues: PlanIssue[]; problems: string[] }>) {
+    type Res = { group: Record<string, GqlEpicPage> | null };
+    const { data, errors } = await this.gl.graphql<Res>(epicsQuery(incs), { group: path });
+    if (!data.group) throw new Error(errors?.join('; ') || `group not found or not visible to you`);
+    for (const [n, inc] of incs.entries()) {
+      let page: GqlEpicPage | undefined = data.group[`i${n}`];
+      for (let guard = 0; page && guard < 20; guard++) {
+        got.get(inc)!.issues.push(...planIssuesFromEpics(page.nodes, path, team, inc));
+        if (!page.pageInfo.hasNextPage) break;
+        const next: { data: Res } = await this.gl.graphql<Res>(epicsQuery([inc], true), { group: path, after: page.pageInfo.endCursor });
+        page = next.data.group?.i0;
+      }
+    }
+    if (errors?.length) for (const inc of incs) got.get(inc)!.problems.push(`${path}: ${errors.join('; ')}`);
+  }
+
   crews(category?: string): Crew[] {
     const teams = this.topics.teams;
     if (!teams.length) return this.settings.crews;

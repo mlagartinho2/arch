@@ -85,10 +85,31 @@ interface Db {
   uploads?: Record<string, { type: string; data: string }>;
   /** "projectId:label" → colour given when the label was created */
   labelColors?: Record<string, string>;
+  /** Epics (work items) of the architecture group and the team groups, with their child issues (capacity planner) */
+  epics?: FakeEpic[];
+}
+
+interface FakeWorkItem {
+  iid: number;
+  title: string;
+  /** Full path of the project the issue is in */
+  path: string;
+  state: 'OPEN' | 'CLOSED';
+  labels: string[];
+  assignees: string[];
+  weight: number | null;
+}
+
+interface FakeEpic {
+  group: string;
+  iid: number;
+  title: string;
+  labels: string[];
+  children: FakeWorkItem[];
 }
 
 const BASE = 'https://gitlab.demo.local';
-const STORE_KEY = 'arch.demo-db.v4';
+const STORE_KEY = 'arch.demo-db.v5';
 
 const users: GlUser[] = [
   { id: 1, username: 'marco', name: 'Marco' },
@@ -140,6 +161,20 @@ teams:
   - name: Lending
     group: platform/crew-lending
     contacts: { rest: tom.schmid, java: tom.schmid, devops: tom.schmid, vulnerabilities: tom.schmid, updates: tom.schmid }
+
+# Capacity planner: the architecture team (SMEs and deputies), days per increment and the reserve for routine work.
+capacity:
+  group: architecture
+  reserve: 30%
+  people:
+    - { user: marco, days: 60, reserve: 40% }
+    - { user: lukas.brunner, days: 60 }
+    - { user: anna.keller, days: 60 }
+    - { user: jonas.weber, days: 60 }
+    - { user: sofia.ricci, days: 40 }
+    - { user: priya.nair, days: 60 }
+    - { user: daniel.frei, days: 60 }
+    - { user: tom.schmid, days: 30 }
 `;
 
 const pom = (o: { boot?: string; java: string; war?: boolean; tomcat?: string }) => `<?xml version="1.0" encoding="UTF-8"?>
@@ -522,7 +557,97 @@ export function seedDb(today = todayIso(), opts: { labels?: boolean } = { labels
   note('Write ADR for Kafka adoption', 'marco', "Follow-up moved: waiting for the platform team's numbers.", 4);
   note('Write ADR for Kafka adoption', 'sofia.ricci', 'Numbers are in the capacity sheet. Two services still need a consumer group each.', 2);
   note('Share load-test results of the new gateway', 'jonas.weber', 'Running the last scenario on Thursday, results by Friday.', 3);
+  db.epics = seedEpics(today);
   return db;
+}
+
+/** "26Q4" for a date, and n quarters later (the fake can't import capacity.ts helpers without a cycle, so it repeats them). */
+function quarter(today: string, n: number): string {
+  const d = new Date(Number(today.slice(0, 4)), Number(today.slice(5, 7)) - 1, 1);
+  const q = (d.getFullYear() % 100) * 4 + Math.floor(d.getMonth() / 3) + n;
+  return `${String(Math.floor(q / 4)).padStart(2, '0')}Q${(q % 4) + 1}`;
+}
+
+/**
+ * Epics for the capacity planner, relative to today's increment (0 = current): our initiatives in `architecture`,
+ * the teams' epics in their groups, child issues in each group's Commons project. Status codes: n = not started,
+ * p = in progress (status::In Progress), d = done (closed, status::Done), x = dropped (closed without it).
+ */
+function seedEpics(today: string): FakeEpic[] {
+  type Child = [title: string, who: string, weight: number | null, st: 'n' | 'p' | 'd' | 'x'];
+  const E: [group: string, inc: number, title: string, children: Child[]][] = [
+    // ---- our initiatives ----
+    ['architecture', 0, 'Event-driven integration (Kafka)', [
+      ['Consumer group guideline', 'lukas.brunner', 8, 'p'], ['Kafka schema registry standard', 'lukas.brunner', 6, 'n'],
+      ['Event catalogue in the wiki', 'marco', 4, 'd'], ['Kafka on the platform: runbook', 'jonas.weber', 6, 'n'],
+    ]],
+    ['architecture', 0, 'API error format v2 rollout', [
+      ['Error format v2: migration guide', 'marco', 6, 'n'], ['API error format v2 linter rule', 'tom.schmid', 4, 'p'],
+      ['Review error format v2 adoption', 'marco', 5, 'p'],
+    ]],
+    ['architecture', 0, 'Container image hardening', [
+      ['Image hardening: base images', 'jonas.weber', 8, 'n'], ['Image scanning policy', 'daniel.frei', 12, 'p'],
+      ['Hardening exceptions process', 'daniel.frei', 10, 'n'], ['Distroless pilot', 'daniel.frei', 8, 'd'],
+    ]],
+    ['architecture', 0, 'AI coding assistant guidelines', [
+      ['AI coding assistant guidelines', 'priya.nair', 10, 'n'], ['Prompt hygiene for frontends', 'anna.keller', 8, 'n'],
+    ]],
+    ['architecture', 0, 'Tomcat 9 off-boarding', [['Tomcat 9 off-boarding: inventory', 'marco', 6, 'n'], ['SRE checklist for WAR apps', 'sofia.ricci', 6, 'p']]],
+    ['architecture', -1, 'Observability baseline', [
+      ['Tracing headers standard', 'sofia.ricci', 8, 'd'], ['Dashboards per domain', 'sofia.ricci', 6, 'd'], ['Log retention review', 'jonas.weber', 4, 'x'],
+      ['Consumer lag alerting', 'lukas.brunner', 6, 'd'], ['OpenTelemetry collector setup', 'jonas.weber', 10, 'p'],
+    ]],
+    ['architecture', 1, 'Event-driven integration (Kafka), part 2', [['Outbox pattern standard', 'lukas.brunner', 8, 'n'], ['Kafka cost review', 'marco', 4, 'n']]],
+    ['architecture', 1, 'Frontend architecture refresh', [['Micro-frontends decision', 'anna.keller', 12, 'n'], ['Design tokens standard', 'anna.keller', null, 'n']]],
+    ['architecture', 2, 'Zero-trust networking', [['Service mesh evaluation', 'daniel.frei', 15, 'n'], ['mTLS rollout plan', 'jonas.weber', 10, 'n']]],
+    // ---- other teams ----
+    ['platform/crew-payments', 0, 'Java 21 everywhere', [['Java 21 migration support', 'lukas.brunner', 12, 'p'], ['Virtual threads spike', 'lukas.brunner', 3, 'd']]],
+    ['platform/crew-payments', 0, 'Instant payouts', [
+      ['Payout API contract review', 'marco', 3, 'n'], ['Release train for Payments', 'jonas.weber', 14, 'p'], ['Payout SLOs', 'sofia.ricci', 6, 'n'],
+      ['Implement payout endpoint', 'priya.nair', null, 'n'],
+    ]],
+    ['platform/crew-onboarding', 0, 'Self-service onboarding v2', [
+      ['Spring Boot 3.4 upgrade review', 'lukas.brunner', 9, 'n'], ['REST guideline for Onboarding v2', 'marco', 9, 'p'],
+      ['Pipeline template for blue/green', 'jonas.weber', null, 'n'], ['Onboarding UI review', 'anna.keller', 6, 'p'],
+    ]],
+    ['platform/crew-data', 0, 'Nightly settlement rewrite', [
+      ['Batch framework choice', 'lukas.brunner', 8, 'n'], ['Runner autoscaling', 'jonas.weber', 8, 'n'], ['Model registry for Data', 'priya.nair', 9, 'n'],
+      ['GraphQL gateway evaluation', 'marco', 4, 'x'], ['Settlement SLOs', 'sofia.ricci', 6, 'd'],
+    ]],
+    ['platform/crew-cards', 0, 'Tokenisation', [
+      ['Card vault Java client', 'lukas.brunner', 8, 'n'], ['API contract review: tokenisation', 'marco', 3, 'n'],
+      ['Pipeline audit Cards', 'jonas.weber', 6, 'd'], ['Chatbot PoC review', 'priya.nair', 3, 'x'], ['Cards frontend review', 'anna.keller', 8, 'n'],
+      ['Threat model for the card vault', 'daniel.frei', 8, 'p'],
+    ]],
+    ['platform/crew-lending', 0, 'Test automation', [
+      ['Testcontainers rollout', 'lukas.brunner', null, 'n'], ['Feature store review', 'priya.nair', 12, 'p'], ['SBOM in CI', 'jonas.weber', 6, 'd'],
+      ['Lending REST review', 'tom.schmid', 6, 'n'], ['Loan UI accessibility review', 'anna.keller', null, 'n'],
+    ]],
+    ['platform/crew-payments', -1, 'Payment callbacks', [['Callback retry design', 'lukas.brunner', 10, 'd'], ['Callbacks gateway cut-over', 'marco', 6, 'd'], ['Contract tests', 'tom.schmid', 5, 'd']]],
+    ['platform/crew-cards', -1, 'Statements', [['Statements batch review', 'lukas.brunner', 8, 'd'], ['PDF rendering choice', 'anna.keller', 6, 'x']]],
+    ['platform/crew-payments', 1, 'Instant payouts, phase 2', [['Payout fraud checks design', 'daniel.frei', 10, 'n'], ['Payout capacity test', 'sofia.ricci', 8, 'n']]],
+    ['platform/crew-data', 1, 'Customer insights platform', [['Guidance on LLM vendor evaluation', 'priya.nair', 8, 'n'], ['Data contracts standard', 'lukas.brunner', 10, 'n']]],
+    ['platform/crew-onboarding', 1, 'KYC provider switch', [['KYC API review', 'marco', 5, 'n'], ['KYC pipeline', 'jonas.weber', 8, 'n']]],
+    ['platform/crew-lending', 2, 'Cloud migration', [['Security architecture for the cloud move', 'daniel.frei', 18, 'n'], ['Landing zone review', 'jonas.weber', 12, 'n']]],
+    ['platform/crew-cards', 3, 'Cards in the cloud', [['Cards cloud readiness review', 'lukas.brunner', 4, 'n']]],
+  ];
+  let iid = 0;
+  const per: Record<string, number> = {};
+  return E.map(([group, inc, title, children]) => ({
+    group,
+    iid: ++iid,
+    title,
+    labels: [`Increment::${quarter(today, inc)}`],
+    children: children.map(([t, who, weight, st]) => ({
+      iid: (per[group] = (per[group] ?? 0) + 1),
+      title: t,
+      path: `${group}/commons`,
+      state: st === 'd' || st === 'x' ? 'CLOSED' : 'OPEN',
+      labels: st === 'p' ? ['status::In Progress'] : st === 'd' ? ['status::Done'] : st === 'x' ? ['status::Ready'] : ['status::Backlog'],
+      assignees: [who],
+      weight,
+    })),
+  }));
 }
 
 function json(data: unknown, status = 200, headers: Record<string, string> = {}) {
@@ -579,6 +704,49 @@ export function createFakeGitLab(initial?: Db, persist = false) {
     return g ? `group:${g.id}` : null;
   };
 
+  /** Answers the capacity planner's query (ArchIncrementEpics), the only GraphQL the app sends. */
+  const graphql = (query: string, vars: Record<string, unknown>) => {
+    const group = String(vars.group ?? '');
+    const known = db.groups.some((g) => g.full_path === group) || (db.epics ?? []).some((e) => e.group === group);
+    if (!known) return { data: { group: null } };
+    const after = vars.after ? Number(vars.after) : 0;
+    const out: Record<string, unknown> = {};
+    for (const m of query.matchAll(/(i\d+): workItems\(types: \[EPIC\], labelName: \["([^"]+)"\], first: (\d+)/g)) {
+      const all = (db.epics ?? []).filter((e) => e.group === group && e.labels.includes(m[2]));
+      const first = Number(m[3]);
+      const slice = all.slice(after, after + first);
+      out[m[1]] = {
+        pageInfo: { hasNextPage: after + first < all.length, endCursor: String(after + first) },
+        nodes: slice.map((e) => ({
+          iid: String(e.iid),
+          title: e.title,
+          webUrl: `${BASE}/groups/${e.group}/-/epics/${e.iid}`,
+          widgets: [
+            { labels: { nodes: e.labels.map((title) => ({ title })) } },
+            {
+              children: {
+                nodes: e.children.map((c) => ({
+                  iid: String(c.iid),
+                  title: c.title,
+                  webUrl: `${BASE}/${c.path}/-/issues/${c.iid}`,
+                  state: c.state,
+                  workItemType: { name: 'Issue' },
+                  namespace: { fullPath: c.path },
+                  widgets: [
+                    { assignees: { nodes: c.assignees.map((username) => ({ username })) } },
+                    { weight: c.weight },
+                    { labels: { nodes: c.labels.map((title) => ({ title })) } },
+                  ],
+                })),
+              },
+            },
+          ],
+        })),
+      };
+    }
+    return { data: { group: out } };
+  };
+
   const fetchFn: FetchFn = async (input, init) => {
     const url = new URL(input);
     const path = url.pathname.replace(/^\/api\/v4/, '');
@@ -588,6 +756,9 @@ export function createFakeGitLab(initial?: Db, persist = false) {
     const q = url.searchParams;
     let m: RegExpMatchArray | null;
     const now = new Date().toISOString();
+
+    // ---------- GraphQL: epics (work items) by Increment label, with their child issues ----------
+    if (url.pathname === '/api/graphql' && method === 'POST') return json(graphql(String(body.query ?? ''), body.variables ?? {}));
 
     if (path === '/user') return json(me);
     if (path === '/users') return json([...db.users, ...(db.outsiders ?? [])].filter((u) => u.username === q.get('username')));

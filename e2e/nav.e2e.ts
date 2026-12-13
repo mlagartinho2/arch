@@ -3,7 +3,7 @@ import { expect, test } from './fixtures';
 test.describe('navigation', () => {
   test('groups fold and stay folded; domains and the matrix show what is late', async ({ page }) => {
     const nav = page.locator('nav.nav');
-    await expect(nav.locator('.nav-group-h')).toHaveText([/Follow-up/, /Meetings/, /Domains/]);
+    await expect(nav.locator('.nav-group-h')).toHaveText([/Follow-up/, /Meetings/, /Domains/, /Planning/]);
     // My domains carry their overdue count; the matrix counts teams late.
     await expect(page.locator('[data-nav="topic-rest"] .nav-count')).toHaveText(/^\d+$/);
     await expect(page.locator('[data-nav="matrix"] .nav-count')).toHaveText(/^[1-9]\d*$/);
@@ -34,6 +34,9 @@ test.describe('navigation', () => {
     await page.keyboard.press('g');
     await page.keyboard.press('x');
     await expect(page).toHaveURL(/#\/matrix$/);
+    await page.keyboard.press('g');
+    await page.keyboard.press('b');
+    await expect(page).toHaveURL(/#\/board$/);
     await page.keyboard.press('g');
     await page.keyboard.press('m');
     await expect(page).toHaveURL(/#\/mine$/);

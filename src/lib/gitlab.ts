@@ -147,6 +147,23 @@ export class GitLab {
     return out;
   }
 
+  /**
+   * One GraphQL request (POST /api/graphql). Throws on HTTP errors and when GitLab answers with errors and no data;
+   * partial data with errors is returned with the errors, so one bad group doesn't hide the others.
+   */
+  async graphql<T>(query: string, variables: Record<string, unknown> = {}): Promise<{ data: T; errors?: string[] }> {
+    const res = await this.fetchFn(`${this.baseUrl}/api/graphql`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${this.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query, variables }),
+    });
+    if (!res.ok) throw new GitLabError(res.status, `POST /api/graphql: ${res.status} ${res.statusText}`);
+    const j = (await res.json()) as { data?: T; errors?: { message: string }[] };
+    const errors = j.errors?.map((e) => e.message);
+    if (!j.data) throw new GitLabError(200, `GraphQL: ${errors?.join('; ') || 'no data'}`);
+    return { data: j.data, ...(errors?.length ? { errors } : {}) };
+  }
+
   static pid(project: string | number) {
     return typeof project === 'number' ? String(project) : encodeURIComponent(project);
   }

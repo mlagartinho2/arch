@@ -185,9 +185,27 @@ Give a domain a `baseline` and its page shows the Java, Spring Boot and Tomcat v
 
 Filter the grid, select components and **Start campaign**: each team gets an issue listing its components, and teams that already meet the target are closed straight away. Arch reads the build files again when you open the page (if the last reading is older than 12 hours) or click **Read again**, closes a team's issue when all its components meet the target, and reopens it while one doesn't. The campaign's lead can approve an exception until a date.
 
+## Capacity planning
+
+The **Planning** group shows how the architecture team's capacity is used, read from GitLab as your teams already plan: epics labelled `Increment::27Q1` (a calendar quarter) in each team's group and in your own group, the issues under them assigned to your people, their weight in man-days and their status (`status::In Progress`; closed with `status::Done` is done, closed without it is dropped). Arch only reads; it changes nothing in the teams' groups. Tell Arch who to track in `topics.yml`:
+
+```yaml
+capacity:
+  group: architecture/team   # your own group: its epics are your initiatives
+  reserve: 30%               # kept back for rounds, reviews and meetings
+  people:
+    - { user: lukas.brunner, days: 60 }          # days per increment
+    - { user: marco, days: 60, reserve: 40% }    # a reserve of their own
+```
+
+- **Team load** (`g l`): everyone's booked days against what is left after the reserve, split into your initiatives and other teams' deliverables, with who is over capacity and which issues have no weight. **Copy as Markdown** for a status report. Click a name for **one person**: every increment at a glance and their issues by team.
+- **Team board** (`g b`): your people's issues in Not started, In progress, Done and Dropped, in lanes by person, team or epic. Read-only: a card opens the issue in GitLab.
+
+Needs GitLab Premium or Ultimate (epics) and reads them with GraphQL, one request per group.
+
 ## Views
 
-**+ Meeting notes** (`n`) and **Prepare** (`p`) sit at the top right of every screen, after ↻. The navigation on the left has three groups you can fold (Arch remembers which): **Follow-up** (Focus, My actions, Waiting on others), **Meetings** (Meetings, Decision log, Weekly digest) and **Domains** (Portfolio with your domains, Team matrix, Standards). Your domains show how many items are overdue, Team matrix how many teams are late. Hover an entry to see its jump keys: `g f` Focus, `g m` My actions, `g w` Waiting, `g e` Meetings, `g d` Decision log, `g r` Weekly digest, `g o` Portfolio, `g x` Team matrix, `g s` Standards. Click your name at the bottom for **Settings** and the **Theme**: System (follows your computer), Light or Dark; Arch remembers the choice in this browser.
+**+ Meeting notes** (`n`) and **Prepare** (`p`) sit at the top right of every screen, after ↻. The navigation on the left has groups you can fold (Arch remembers which): **Follow-up** (Focus, My actions, Waiting on others), **Meetings** (Meetings, Decision log, Weekly digest) and **Domains** (Portfolio with your domains, Team matrix, Standards) and, when topics.yml has a `capacity:` block, **Planning** (Team load, Team board). Your domains show how many items are overdue, Team matrix how many teams are late. Hover an entry to see its jump keys: `g f` Focus, `g m` My actions, `g w` Waiting, `g e` Meetings, `g d` Decision log, `g r` Weekly digest, `g o` Portfolio, `g x` Team matrix, `g s` Standards, `g l` Team load, `g b` Team board. Click your name at the bottom for **Settings** and the **Theme**: System (follows your computer), Light or Dark; Arch remembers the choice in this browser.
 
 Arch keeps itself up to date while its tab is visible: every 5 minutes it asks GitLab what changed (one small request) and updates the lists, so an action someone closed in GitLab leaves Waiting on its own. Coming back to the tab checks at once, and everything is reloaded every 30 minutes. "Updated 3 min ago" beside ↻ shows when; ↻ still reloads everything at once. Text you are typing is never touched. Settings ▸ **Refresh in the background**: every 5 min, every 15 min or off.
 
@@ -206,7 +224,7 @@ Arch keeps itself up to date while its tab is visible: every 5 minutes it asks G
 src/lib/parser.ts    meeting-notes syntax → drafts
 src/lib/dates.ts     due-date tokens
 src/lib/model.ts     label conventions, issue → Item mapping, adoption issues
-src/lib/gitlab.ts    minimal REST v4 client (fetch + PAT)
+src/lib/gitlab.ts    minimal REST v4 client (fetch + PAT), and GraphQL for the capacity planner
 src/lib/service.ts   use cases: capture meeting, apply updates, nudge…
 src/lib/standards.ts          standard documents: front matter, versions, changelog, wiki pages
 src/lib/standardsService.ts   catalog, merge requests, wiki publishing, adoption cycles
@@ -216,6 +234,7 @@ src/lib/refresh.ts   background refresh: when to check, merging what changed
 src/lib/prep.ts      meeting preparation: series, attendees, agenda
 src/lib/topics.ts    topics.yml, topic labels, team × topic matrix, campaigns
 src/lib/components.ts  component updates: build files, versions, baseline
+src/lib/capacity.ts  capacity planner: increments, the capacity block, load, the epics query
 src/lib/demo.ts      in-memory fake GitLab (demo mode + tests)
 src/editor/          the Markdown editor (CodeMirror 6), renderer, checks and completions, ported from GitLab Everything
 src/editor/rich/     the rich text editor (ProseMirror), Markdown in and out

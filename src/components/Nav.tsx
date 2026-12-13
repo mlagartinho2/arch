@@ -7,7 +7,7 @@ import { ArchMark } from './ArchMark';
 import { topicHref, useHash, useStdCategories } from './Topics';
 import { useApp, type View } from './ctx';
 
-type GroupId = 'follow-up' | 'meetings' | 'domains';
+type GroupId = 'follow-up' | 'meetings' | 'domains' | 'planning';
 
 export interface NavEntry {
   id: View;
@@ -43,6 +43,14 @@ export const NAV_GROUPS: { id: GroupId; label: string; entries: NavEntry[] }[] =
       { id: 'topics', label: 'Portfolio', icon: '▦', key: 'o' },
       { id: 'matrix', label: 'Team matrix', icon: '▥', key: 'x' },
       { id: 'standards', label: 'Standards', icon: '▤', key: 's' },
+    ],
+  },
+  {
+    id: 'planning',
+    label: 'Planning',
+    entries: [
+      { id: 'load', label: 'Team load', icon: '▮', key: 'l' },
+      { id: 'board', label: 'Team board', icon: '☷', key: 'b' },
     ],
   },
 ];
@@ -87,7 +95,8 @@ export function Nav({ view, onSettings }: { view: View; onSettings: () => void }
   };
   const alert = new Set<View>(['focus', 'matrix']);
 
-  const shown = (e: NavEntry) => (e.id === 'topics' ? hasDomains : e.id === 'matrix' ? hasDomains && cfg.teams.length > 0 : true);
+  const shown = (e: NavEntry) =>
+    e.id === 'topics' ? hasDomains : e.id === 'matrix' ? hasDomains && cfg.teams.length > 0 : e.id === 'load' || e.id === 'board' ? !!cfg.capacity : true;
   const isActive = (id: View) => (id === 'topics' ? view === 'topics' && hash.replace(/^#\/topics\/?/, '') === '' : view === id);
   const open_ = (id: View) => (id === 'standards' ? standards() : go(id));
   const toggle = (g: GroupId) => setFolded((f) => (f.includes(g) ? f.filter((x) => x !== g) : [...f, g]));
@@ -102,6 +111,7 @@ export function Nav({ view, onSettings }: { view: View; onSettings: () => void }
       {NAV_GROUPS.map((g) => {
         const isFolded = folded.includes(g.id);
         const entries = g.entries.filter(shown);
+        if (!entries.length) return null;
         const subs = g.id === 'domains' ? mine : [];
         // A folded group still shows what needs attention.
         const urgent =

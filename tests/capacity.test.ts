@@ -1,0 +1,242 @@
+import { describe, expect, it } from 'vitest';
+import { GitLab, type FetchFn } from '../src/lib/gitlab';
+import { Service } from '../src/lib/service';
+import { DEMO_TOPICS_YML, createFakeGitLab, seedDb } from '../src/lib/demo';
+import { demoSettings } from '../src/lib/settings';
+import { parseTopicsYaml, topicsPeople } from '../src/lib/topics';
+import {
+  daysByTeam,
+  epicsQuery,
+  incrementDates,
+  incrementFromLabels,
+  incrementOf,
+  incrementWindow,
+  issueStatus,
+  loadBand,
+  loadMarkdown,
+  parseShare,
+  personLoad,
+  planIssuesFromEpics,
+  shiftIncrement,
+  teamLoad,
+  type CapacityConfig,
+  type PlanIssue,
+} from '../src/lib/capacity';
+
+const today = '2026-12-11';
+
+describe('increments', () => {
+  it('maps dates to calendar quarters and moves between them', () => {
+    expect(incrementOf('2026-12-11')).toBe('26Q4');
+    expect(incrementOf('2027-01-01')).toBe('27Q1');
+    expect(incrementOf('2027-06-30')).toBe('27Q2');
+    expect(shiftIncrement('26Q4', 1)).toBe('27Q1');
+    expect(shiftIncrement('27Q1', -1)).toBe('26Q4');
+    expect(shiftIncrement('26Q4', 5)).toBe('28Q1');
+    expect(incrementDates('27Q1')).toEqual({ start: '2027-01-01', end: '2027-03-31' });
+    expect(incrementDates('26Q4')).toEqual({ start: '2026-10-01', end: '2026-12-31' });
+    expect(incrementWindow(today)).toEqual(['26Q3', '26Q4', '27Q1', '27Q2', '27Q3']);
+  });
+
+  it('reads the Increment label of an epic', () => {
+    expect(incrementFromLabels(['Team::A', 'Increment::27Q2'])).toBe('27Q2');
+    expect(incrementFromLabels(['Increment::27q3'])).toBe('27Q3');
+    expect(incrementFromLabels(['Increment::2027Q1', 'other'])).toBeUndefined();
+  });
+});
+
+describe('the capacity block of topics.yml', () => {
+  it('reads the demo block: reserve default and per-person overrides', () => {
+    const cfg = parseTopicsYaml(DEMO_TOPICS_YML);
+    expect(cfg.problems).toEqual([]);
+    const cap = cfg.capacity!;
+    expect(cap.group).toBe('architecture');
+    expect(cap.reserve).toBe(0.3);
+    expect(cap.people).toHaveLength(8);
+    expect(cap.people.find((p) => p.username === 'marco')).toEqual({ username: 'marco', days: 60, reserve: 0.4 });
+    expect(cap.people.find((p) => p.username === 'tom.schmid')).toEqual({ username: 'tom.schmid', days: 30, reserve: undefined });
+    expect(topicsPeople(cfg)).toContain('tom.schmid');
+  });
+
+  it('reads shares as 30%, 30 or 0.3', () => {
+    expect(parseShare('30%')).toBe(0.3);
+    expect(parseShare('30')).toBe(0.3);
+    expect(parseShare('0.3')).toBe(0.3);
+    expect(parseShare('0')).toBe(0);
+    expect(parseShare('150%')).toBeUndefined();
+    expect(parseShare('lots')).toBeUndefined();
+  });
+
+  it('reports what it cannot use and keeps the rest; no block means no planner', () => {
+    const yml = `topics:\n  - { id: java, name: Java }\ncapacity:\n  reserve: lots\n  people:\n    - { user: a, days: 50 }\n    - { user: a, days: 20 }\n    - { days: 10 }\n    - { user: b }\n`;
+    const cfg = parseTopicsYaml(yml);
+    expect(cfg.capacity!.reserve).toBe(0.3);
+    expect(cfg.capacity!.people.map((p) => p.username)).toEqual(['a', 'b']);
+    expect(cfg.problems).toEqual([
+      'capacity: reserve "lots" must be a share such as 30%',
+      'capacity: a is listed twice',
+      'capacity: person 3 has no user',
+      'capacity: b needs days per increment (e.g. days: 60)',
+    ]);
+    expect(parseTopicsYaml('topics:\n  - { id: java, name: Java }\n').capacity).toBeUndefined();
+  });
+});
+
+describe('status and load', () => {
+  it('sorts issues by what every team shares', () => {
+    expect(issueStatus(true, ['status::Backlog'])).toBe('not-started');
+    expect(issueStatus(true, [])).toBe('not-started');
+    expect(issueStatus(true, ['status::In Progress'])).toBe('in-progress');
+    expect(issueStatus(false, ['status::Done'])).toBe('done');
+    expect(issueStatus(false, ['status::Review'])).toBe('dropped');
+    expect(issueStatus(false, [])).toBe('dropped');
+  });
+
+  const cfg: CapacityConfig = {
+    group: 'arch',
+    reserve: 0.3,
+    people: [
+      { username: 'a', days: 60 },
+      { username: 'b', days: 40, reserve: 0.5 },
+    ],
+  };
+  const epic = (team: string | null, increment = '27Q1') => ({ iid: 1, title: 'E', webUrl: `e-${team}`, group: team ?? 'arch', increment, team });
+  let n = 0;
+  const issue = (o: Partial<PlanIssue> & { assignees: string[] }): PlanIssue => ({
+    key: `k${++n}`,
+    iid: n,
+    title: `I${n}`,
+    webUrl: `u${n}`,
+    path: 'p',
+    open: true,
+    labels: [],
+    status: 'not-started',
+    epic: epic(null),
+    ...o,
+  });
+  const issues = [
+    issue({ assignees: ['a'], weight: 10 }),
+    issue({ assignees: ['a', 'x'], weight: 30, epic: epic('Payments'), status: 'in-progress' }),
+    issue({ assignees: ['a', 'b'], weight: 8, epic: epic('Cards') }), // shared: 4 each
+    issue({ assignees: ['a'], epic: epic('Cards') }), // no weight
+    issue({ assignees: ['a'], weight: 5, epic: epic('Cards'), status: 'dropped', open: false }),
+    issue({ assignees: ['a'], weight: 99, epic: epic(null, '27Q2') }), // other increment
+  ];
+
+  it('books weight per person, after the reserve, without dropped issues', () => {
+    const a = personLoad(cfg, 'a', '27Q1', issues);
+    expect(a).toMatchObject({ days: 60, reserveDays: 18, available: 42, own: 10, team: 34, booked: 44, pct: 105, unsized: 1 });
+    expect(a.byStatus).toEqual({ 'not-started': 14, 'in-progress': 30, done: 0, dropped: 5 });
+    const b = personLoad(cfg, 'b', '27Q1', issues);
+    expect(b).toMatchObject({ reserve: 0.5, available: 20, team: 4, booked: 4, pct: 20 });
+    const t = teamLoad(cfg, '27Q1', issues);
+    expect(t).toMatchObject({ available: 62, booked: 48, own: 10, team: 38, over: ['a'], unsized: 1 });
+    expect(loadBand(105)).toBe('over');
+    expect(loadBand(95)).toBe('high');
+    expect(loadBand(50)).toBe('ok');
+    expect(daysByTeam(cfg, a.issues).map((x) => [x.team, x.days])).toEqual([
+      [null, 10],
+      ['Payments', 30],
+      ['Cards', 4],
+    ]);
+    const md = loadMarkdown(t, (u) => u.toUpperCase());
+    expect(md).toContain('48d of 62d booked (77%)');
+    expect(md).toContain('| A | 42d | 10d | 34d | 44d | 105% | 1 |');
+  });
+});
+
+describe('reading the plan from GitLab (GraphQL)', () => {
+  it('turns epics and their child work items into plan issues', () => {
+    const out = planIssuesFromEpics(
+      [
+        {
+          iid: '7',
+          title: 'Epic',
+          webUrl: 'https://g/epics/7',
+          widgets: [
+            {},
+            { labels: { nodes: [{ title: 'Increment::27Q1' }] } },
+            {
+              children: {
+                nodes: [
+                  {
+                    iid: '3',
+                    title: 'Issue',
+                    webUrl: 'https://g/p/-/issues/3',
+                    state: 'CLOSED',
+                    namespace: { fullPath: 'g/commons/p' },
+                    widgets: [{ assignees: { nodes: [{ username: 'a' }] } }, { weight: null }, { labels: { nodes: [{ title: 'status::Done' }] } }],
+                  },
+                  { iid: '4', title: 'Sub-epic', webUrl: 'x', workItemType: { name: 'Epic' } },
+                ],
+              },
+            },
+          ],
+        },
+      ],
+      'g',
+      'Payments',
+      '27Q1',
+    );
+    expect(out).toHaveLength(1);
+    expect(out[0]).toMatchObject({ iid: 3, path: 'g/commons/p', open: false, status: 'done', assignees: ['a'], weight: undefined });
+    expect(out[0].epic).toMatchObject({ iid: 7, increment: '27Q1', team: 'Payments', group: 'g' });
+    expect(epicsQuery(['27Q1', '27Q2'])).toContain('i1: workItems(types: [EPIC], labelName: ["Increment::27Q2"], first: 50)');
+  });
+
+  const setup = async (wrap?: (f: FetchFn) => FetchFn) => {
+    const fake = createFakeGitLab(seedDb(today));
+    const calls: string[] = [];
+    const counting: FetchFn = (input, init) => {
+      if (input.endsWith('/api/graphql')) calls.push(JSON.parse(String(init?.body)).variables.group);
+      return fake.fetch(input, init);
+    };
+    const svc = new Service(new GitLab('https://gitlab.demo.local', 't', wrap ? wrap(counting) : counting), demoSettings);
+    await svc.init();
+    return { svc, calls };
+  };
+
+  it('reads every group once for all the increments, and caches until cleared', async () => {
+    const { svc, calls } = await setup();
+    expect(svc.planGroups().map((g) => [g.path, g.team])).toEqual([
+      ['architecture', null],
+      ['platform/crew-payments', 'Payments'],
+      ['platform/crew-onboarding', 'Onboarding'],
+      ['platform/crew-data', 'Data'],
+      ['platform/crew-cards', 'Cards'],
+      ['platform/crew-lending', 'Lending'],
+    ]);
+    const plan = await svc.loadPlan(incrementWindow(today));
+    expect(plan.problems).toEqual([]);
+    expect(calls).toHaveLength(6);
+    const lukas = personLoad(svc.topics.capacity!, 'lukas.brunner', '26Q4', plan.issues);
+    expect(lukas).toMatchObject({ own: 14, team: 40, booked: 54, available: 42, unsized: 1 });
+    expect(plan.issues.find((i) => i.title === 'GraphQL gateway evaluation')?.status).toBe('dropped');
+    await svc.loadPlan(['26Q4']);
+    expect(calls).toHaveLength(6); // cached
+    svc.clearPlan();
+    await svc.loadPlan(['26Q4']);
+    expect(calls).toHaveLength(12);
+  });
+
+  it('falls back to one increment per request when GitLab finds the query too complex', async () => {
+    const { svc, calls } = await setup((f) => async (input, init) => {
+      const body = input.endsWith('/api/graphql') ? JSON.parse(String(init?.body)) : null;
+      if (body && body.query.includes('i1:'))
+        return new Response(JSON.stringify({ errors: [{ message: 'Query has complexity of 300, which exceeds max complexity of 250' }] }), { status: 200 });
+      return f(input, init);
+    });
+    const plan = await svc.loadPlan(['26Q4', '27Q1']);
+    expect(plan.problems).toEqual([]);
+    expect(calls).toHaveLength(12); // the combined query is refused before the fake; then one request per increment and group
+    expect(plan.issues.some((i) => i.epic.increment === '27Q1')).toBe(true);
+  });
+
+  it('reports a group it cannot read, and still shows the others', async () => {
+    const { svc } = await setup();
+    svc.topics = { ...svc.topics, teams: [...svc.topics.teams, { name: 'Ghost', group: 'platform/ghost', contacts: {} }] };
+    const plan = await svc.loadPlan(['26Q4']);
+    expect(plan.problems).toEqual(['platform/ghost: group not found or not visible to you']);
+    expect(plan.issues.length).toBeGreaterThan(30);
+  });
+});
