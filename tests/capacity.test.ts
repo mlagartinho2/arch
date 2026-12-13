@@ -5,6 +5,11 @@ import { DEMO_TOPICS_YML, createFakeGitLab, seedDb } from '../src/lib/demo';
 import { demoSettings } from '../src/lib/settings';
 import { parseTopicsYaml, topicsPeople } from '../src/lib/topics';
 import {
+  EARLY_TEMPLATE,
+  EARLY_TEMPLATE_PATH,
+  earlyImpact,
+  earlyRequests,
+  parseEarlyForm,
   answerNote,
   answerText,
   capacityRequests,
@@ -419,5 +424,100 @@ describe('requests: other teams asking for our capacity', () => {
     expect(kyc.issue.labels).not.toContain('arch::planning');
     const notes = await svc.gl.notes(kyc.issue.path, kyc.issue.iid);
     expect(notes[0].body).toBe('<!-- arch:request=accepted -->\nYes.');
+  });
+});
+
+describe('early requests: before a team has an issue', () => {
+  const topics = [
+    { id: 'java', name: 'Java', sme: 'lukas.brunner' },
+    { id: 'vulnerabilities', name: 'Vulnerabilities', sme: 'daniel.frei' },
+  ];
+  it("reads the template's lines, and says what is missing", () => {
+    expect(parseEarlyForm('Team: Payments\n**Quarter:** 27q3\n- Days: 12d\nWho: Java, @priya.nair\nLink: https://x/epics/4\n\n## What you need\nTeam: not this', topics, today)).toEqual({
+      team: 'Payments',
+      increment: '27Q3',
+      days: 12,
+      users: ['priya.nair'],
+      domains: ['java'],
+      link: 'https://x/epics/4',
+      problems: [],
+    });
+    // The untouched template: every placeholder counts as empty.
+    expect(parseEarlyForm(EARLY_TEMPLATE, topics, today).problems).toEqual(['no team', 'no quarter', 'no days']);
+    expect(parseEarlyForm('Team: Cards\nQuarter: soon\nDays: a few\nWho: Mobile', topics, today).problems).toEqual([
+      'quarter "soon" isn\'t like 27Q3',
+      'days "a few" isn\'t a number',
+      '"Mobile" is neither a domain nor @someone',
+    ]);
+    expect(parseEarlyForm('Team: X\nQuarter: 26Q1\nDays: 3', topics, today).problems).toEqual(['26Q1 is over']);
+  });
+
+  it("lists open labelled issues, books the named people or the domain's SME, and shows the load if accepted", () => {
+    const issue = (iid: number, desc: string, labels = ['capacity-request'], state = 'opened') => ({
+      iid,
+      title: `R${iid}`,
+      web_url: `u${iid}`,
+      state,
+      labels,
+      description: desc,
+      author: { username: 'x' },
+      created_at: '2026-12-01T09:00:00Z',
+    });
+    const rs = earlyRequests(
+      [
+        issue(1, 'Team: A\nQuarter: 27Q2\nDays: 10\nWho: Vulnerabilities'),
+        issue(2, 'Team: B\nQuarter: 27Q1\nDays: 8\nWho: @a, @b', ['capacity-request', 'arch::planning']),
+        issue(3, 'Team: C', ['capacity-request'], 'closed'),
+        issue(4, 'Team: D', ['fu::action']),
+      ],
+      topics,
+      today,
+    );
+    expect(rs.map((r) => [r.iid, r.people, r.answer])).toEqual([
+      [2, ['a', 'b'], 'planning'],
+      [1, ['daniel.frei'], undefined],
+    ]);
+    const cfg: CapacityConfig = { reserve: 0.5, people: [{ username: 'a', days: 40 }] };
+    expect(earlyImpact(cfg, rs[0], [])).toEqual([
+      { username: 'a', tracked: true, days: 4, pct: 0, after: 20 },
+      { username: 'b', tracked: false, days: 0, pct: 0, after: 0 },
+    ]);
+  });
+
+  it('comes with the follow-ups issues, proposes the template in a merge request, and answers on the issue', async () => {
+    const fake = createFakeGitLab(seedDb(today));
+    const svc = new Service(new GitLab('https://gitlab.demo.local', 't', fake.fetch), demoSettings);
+    await svc.init();
+    await svc.loadItems();
+    const list = () => earlyRequests(svc.earlyIssues, svc.topics.topics, today);
+    expect(list().map((r) => r.title)).toEqual([
+      'LLM vendor evaluation for customer insights',
+      'Security architecture for the open banking API',
+      'Help with the mobile app architecture',
+    ]);
+
+    expect(await svc.hasEarlyTemplate()).toBe(false);
+    const mr = await svc.proposeEarlyTemplate();
+    expect(mr).toMatch(/\/merge_requests\/\d+$/);
+    expect(await svc.proposeEarlyTemplate()).toBe(mr); // the open one is reused
+    expect(await svc.gl.rawFile(svc.project.id, EARLY_TEMPLATE_PATH, 'arch/capacity-request-template')).toBe(EARLY_TEMPLATE);
+    expect((await svc.gl.labels(svc.project.id)).map((l) => l.name)).toContain('capacity-request');
+
+    const [llm, sec] = list();
+    await svc.answerEarly(llm, 'accepted', 'Yes.');
+    await svc.answerEarly(sec, 'declined', 'No: full.');
+    expect(list().map((r) => [r.title, r.answer])).toEqual([
+      ['LLM vendor evaluation for customer insights', 'accepted'],
+      ['Help with the mobile app architecture', undefined],
+    ]);
+    const declined = await svc.gl.issue(svc.project.id, sec.iid);
+    expect(declined.state).toBe('closed');
+    expect(declined.labels).toContain('arch::declined');
+    expect((await svc.gl.notes(svc.project.id, sec.iid))[0].body).toBe('<!-- arch:request=declined -->\nNo: full.');
+    await svc.answerEarly(list()[0], 'close', 'Planned.');
+    expect(list()).toHaveLength(1);
+    // Reading the project again gives the same.
+    await svc.loadItems();
+    expect(list().map((r) => r.title)).toEqual(['Help with the mobile app architecture']);
   });
 });

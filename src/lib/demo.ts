@@ -113,7 +113,7 @@ interface FakeEpic {
 }
 
 const BASE = 'https://gitlab.demo.local';
-const STORE_KEY = 'arch.demo-db.v7';
+const STORE_KEY = 'arch.demo-db.v8';
 
 const users: GlUser[] = [
   { id: 1, username: 'marco', name: 'Marco' },
@@ -549,6 +549,12 @@ export function seedDb(today = todayIso(), opts: { labels?: boolean } = { labels
       ['Lending', 'platform/crew-lending', 'tom.schmid', 'fixed', undefined, ['loan-calculator']],
     ],
   });
+  // Early capacity requests (v0.22): teams that need us before they have an epic, from the issue template.
+  const early = (title: string, author: string, form: string, ago: number) =>
+    mk({ title, labels: ['capacity-request'], author, ago, desc: `${form}\n\n## What you need\n\n${title}.\n` });
+  early('Security architecture for the open banking API', 'priya.nair', `Team: Payments\nQuarter: ${quarter(today, 2)}\nDays: 15\nWho: Vulnerabilities\nLink: (your epic or roadmap item, if there is one)`, 2);
+  early('LLM vendor evaluation for customer insights', 'sofia.ricci', `Team: Data\nQuarter: ${quarter(today, 1)}\nDays: 10\nWho: @priya.nair`, 4);
+  early('Help with the mobile app architecture', 'anna.keller', 'Team: Cards\nQuarter: next year\nDays: a few\nWho: Mobile', 1);
   db.seq = 2000;
   db.issues.forEach((i) => (db.notes[`11:${i.iid}`] = []));
   const note = (title: string, who: string, body: string, daysAgo: number, system = false) => {

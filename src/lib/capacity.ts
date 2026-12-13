@@ -646,6 +646,141 @@ export function answerNote(a: RequestAnswer, r: CapacityRequest, message: string
   return lines.join('\n');
 }
 
+// ---------- early requests: before a team has an issue (v0.22) ----------
+
+/** Label of an early request in the follow-ups project (set by the template's quick action). */
+export const EARLY_REQUEST_LABEL = 'capacity-request';
+export const EARLY_TEMPLATE_PATH = '.gitlab/issue_templates/Capacity request.md';
+export const EARLY_TEMPLATE_NAME = 'Capacity request';
+
+/** The issue template teams fill in. Arch reads the lines before "## What you need". */
+export const EARLY_TEMPLATE = `<!-- Capacity request for the architecture team. Fill in the lines after the colons: Arch reads them. -->
+Team: (your team)
+Quarter: (e.g. 27Q3)
+Days: (roughly how many days, e.g. 10)
+Who: (a domain, e.g. Java, or @someone)
+Link: (your epic or roadmap item, if there is one)
+
+## What you need
+
+(What should we do, and by when? Who is your contact?)
+
+/label ~"${EARLY_REQUEST_LABEL}"
+`;
+
+export interface EarlyForm {
+  team?: string;
+  increment?: Increment;
+  days?: number;
+  users: string[];
+  /** Domain ids from topics.yml */
+  domains: string[];
+  link?: string;
+  /** What is missing or not understood, for the person answering */
+  problems: string[];
+}
+
+/** Reads the template's lines (`Team: Payments`, `**Quarter:** 27Q3`…); placeholders in brackets count as empty. */
+export function parseEarlyForm(desc: string, topics: { id: string; name: string }[], today: string): EarlyForm {
+  const f: Record<string, string> = {};
+  for (const line of desc.split('\n')) {
+    if (/^##\s/.test(line)) break;
+    const m = line.match(/^\s*(?:[-*]\s*)?(?:\*\*)?(team|quarter|increment|days|who|link)(?:\*\*)?\s*:\s*(?:\*\*)?\s*(.*)$/i);
+    if (!m) continue;
+    const k = m[1].toLowerCase() === 'increment' ? 'quarter' : m[1].toLowerCase();
+    const v = m[2].replace(/^\(.*\)$/, '').trim();
+    if (v && !(k in f)) f[k] = v;
+  }
+  const out: EarlyForm = { users: [], domains: [], problems: [] };
+  if (f.team) out.team = f.team;
+  else out.problems.push('no team');
+  if (f.quarter) {
+    const q = f.quarter.toUpperCase().replace(/\s+/g, '');
+    if (isIncrement(q)) out.increment = q;
+    else out.problems.push(`quarter "${f.quarter}" isn't like 27Q3`);
+  } else out.problems.push('no quarter');
+  if (f.days) {
+    const d = Number(f.days.replace(',', '.').replace(/\s*(d|days?|man-?days?|pd)$/i, ''));
+    if (Number.isFinite(d) && d > 0) out.days = d;
+    else out.problems.push(`days "${f.days}" isn't a number`);
+  } else out.problems.push('no days');
+  if (f.who) {
+    for (const part of f.who.split(/[,;]|\band\b/)) {
+      const t = part.trim();
+      if (!t) continue;
+      const at = t.match(/^@([\w.-]+)/);
+      if (at) {
+        out.users.push(at[1]);
+        continue;
+      }
+      const topic = topics.find((x) => x.id.toLowerCase() === t.toLowerCase() || x.name.toLowerCase() === t.toLowerCase());
+      if (topic) out.domains.push(topic.id);
+      else out.problems.push(`"${t}" is neither a domain nor @someone`);
+    }
+  }
+  if (f.link) out.link = f.link;
+  if (out.increment && out.increment < incrementOf(today)) out.problems.push(`${out.increment} is over`);
+  return out;
+}
+
+export interface EarlyRequest {
+  iid: number;
+  title: string;
+  webUrl: string;
+  author: string;
+  created: string;
+  form: EarlyForm;
+  /** The people it would book: those named, else each named domain's SME */
+  people: string[];
+  answer?: RequestAnswer;
+}
+
+/** Open issues labelled capacity-request in the follow-ups project, as requests; earliest quarter first, unknown last. */
+export function earlyRequests(
+  issues: { iid: number; title: string; web_url: string; state: string; labels: string[]; description: string | null; author: { username: string }; created_at: string }[],
+  topics: { id: string; name: string; sme?: string }[],
+  today: string,
+): EarlyRequest[] {
+  return issues
+    .filter((i) => i.state === 'opened' && i.labels.includes(EARLY_REQUEST_LABEL))
+    .map((i) => {
+      const form = parseEarlyForm(i.description ?? '', topics, today);
+      const smes = form.domains.map((d) => topics.find((t) => t.id === d)?.sme).filter((u): u is string => !!u);
+      return {
+        iid: i.iid,
+        title: i.title,
+        webUrl: i.web_url,
+        author: i.author.username,
+        created: i.created_at.slice(0, 10),
+        form,
+        people: [...new Set(form.users.length ? form.users : smes)],
+        answer: requestAnswer(i.labels),
+      };
+    })
+    .sort((a, b) => (a.form.increment ?? '99Q9').localeCompare(b.form.increment ?? '99Q9') || a.iid - b.iid);
+}
+
+/** A person's load in the early request's quarter now, and if it were accepted (its days split between its people). */
+export function earlyImpact(cfg: CapacityConfig, r: EarlyRequest, all: PlanIssue[]) {
+  const inc = r.form.increment;
+  return r.people.map((u) => {
+    const tracked = cfg.people.some((p) => p.username === u);
+    if (!inc || !tracked) return { username: u, tracked, days: 0, pct: 0, after: 0 };
+    const l = personLoad(cfg, u, inc, all);
+    const days = (r.form.days ?? 0) / r.people.length;
+    return { username: u, tracked, days, pct: l.pct, after: l.available > 0 ? Math.round(((l.booked + days) / l.available) * 100) : 0 };
+  });
+}
+
+/** Prefilled answer for an early request; a decline needs a reason after the colon. */
+export function earlyAnswerText(a: RequestAnswer, r: EarlyRequest): string {
+  const who = r.people.map((u) => `@${u}`).join(' and ') || 'someone from the architecture team';
+  const inc = r.form.increment ?? 'that quarter';
+  if (a === 'accepted') return `Accepted: ${who} can support you in ${inc}. Please assign them on your issue under your ${inc} epic when you plan it; then we close this request.`;
+  if (a === 'planning') return `We'll look at this at the next Quarter Planning and come back to you.`;
+  return `The architecture team can't take this on in ${inc}: `;
+}
+
 // ---------- GitLab GraphQL (work items API: epics and their child issues) ----------
 
 /**
