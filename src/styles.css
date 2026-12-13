@@ -1117,3 +1117,6 @@ span.who { display: inline-flex; align-items: center; gap: 6px; }
 .empty-inline { padding: 24px 0; }
 .req-group h4 input[type='checkbox'], .req-row > input[type='checkbox'] { width: auto; flex: none; margin: 0; padding: 0; }
 .req-actions button[data-answer='accepted'] { font-weight: 600; }
+.req-problems { color: var(--warn); margin-top: 3px; }
+.req-template { justify-content: space-between; }
+.req-row.early { border-style: dashed; }

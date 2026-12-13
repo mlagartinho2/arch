@@ -81,7 +81,7 @@ test.describe('capacity planner', () => {
   test("requests: answer other teams on their issues; a decline needs a reason and takes us off", async ({ page }) => {
     await page.locator('[data-nav="requests"]').click();
     await expect(page).toHaveURL(/#\/requests$/);
-    await expect(page.locator('[data-tab="open"] .count')).toHaveText('22');
+    await expect(page.locator('[data-tab="open"] .count')).toHaveText('25'); // 22 team issues + 3 early requests
     await expect(page.locator('[data-tab="planning"] .count')).toHaveText('1');
     const batch = page.locator('.req-row[data-issue="Batch framework choice"]');
     await expect(batch).toContainText('110%');
@@ -94,7 +94,7 @@ test.describe('capacity planner', () => {
     await page.keyboard.type('we are full this quarter.');
     await page.locator('#answer-send').click();
     await expect(batch).toHaveCount(0);
-    await expect(page.locator('[data-tab="open"] .count')).toHaveText('21');
+    await expect(page.locator('[data-tab="open"] .count')).toHaveText('24');
 
     const cards = page.locator('.req-row[data-issue="Card vault Java client"]');
     await cards.locator('[data-answer="planning"]').click();
@@ -114,5 +114,28 @@ test.describe('capacity planner', () => {
     // Team load follows: Lukas lost the declined 8 days.
     await page.goto('/#/load');
     await expect(page.locator('#team-load tr[data-person="lukas.brunner"]')).toContainText('110%');
+  });
+
+  test('early requests: from the issue template, answered and closed in the follow-ups project', async ({ page }) => {
+    await page.goto('/#/requests');
+    const early = page.locator('#early-requests');
+    await expect(early.locator('.req-row')).toHaveCount(3);
+    await expect(page.locator('[data-tab="open"] .count')).toHaveText('25');
+    const llm = early.locator('.req-row[data-issue="LLM vendor evaluation for customer insights"]');
+    await expect(llm).toContainText('Priya Nair');
+    await expect(llm).toContainText('→');
+    await expect(early.locator('.req-row[data-issue="Help with the mobile app architecture"] .req-problems')).toContainText('isn\'t like 27Q3');
+
+    await page.locator('#early-template-add').click();
+    await expect(page.locator('#early-template-mr')).toHaveAttribute('href', /merge_requests\/\d+$/);
+
+    await llm.locator('[data-answer="accepted"]').click();
+    await page.locator('#answer-send').click();
+    await expect(llm).toHaveCount(0);
+    await page.locator('[data-tab="answered"]').click();
+    await expect(llm).toBeVisible();
+    await llm.locator('[data-answer="close"]').click();
+    await page.locator('#answer-send').click();
+    await expect(llm).toHaveCount(0);
   });
 });

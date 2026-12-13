@@ -1,5 +1,5 @@
 import { joinMarkers, splitMarkers, toggleTask } from './markers';
-import { GitLab, GitLabError, type GlProject, type GlUser } from './gitlab';
+import { GitLab, GitLabError, type GlIssue, type GlProject, type GlUser } from './gitlab';
 import { updateNote, type Draft, type UpdateDraft } from './parser';
 import type { Crew, Settings } from './settings';
 import { addToMeetingDescription, LABELS, LABEL_DEFS, labelDef, setMarker, toItem, type Item } from './model';
@@ -18,10 +18,15 @@ import {
 } from './components';
 import {
   answerNote,
+  EARLY_REQUEST_LABEL,
+  EARLY_TEMPLATE,
+  EARLY_TEMPLATE_PATH,
+  type EarlyRequest,
   epicsQuery,
   overviewSlug,
   planIssuesFromEpics,
   REQUEST_LABELS,
+  REQUEST_MARKER,
   type CapacityRequest,
   type GqlEpicPage,
   type Increment,
@@ -199,6 +204,9 @@ export class Service {
 
   /** Increment → its issues, read once per reload (↻ clears it). */
   private planCache = new Map<Increment, { issues: PlanIssue[]; problems: string[] }>();
+  /** Open early capacity requests in the follow-ups project, kept from loadItems (no extra request; v0.22) */
+  earlyIssues: GlIssue[] = [];
+  private templateKnown?: boolean;
 
   clearPlan() {
     this.planCache.clear();
@@ -325,6 +333,69 @@ export class Service {
       }
   }
 
+  /** Whether the follow-ups project has the Capacity request issue template on its default branch (read once). */
+  async hasEarlyTemplate(): Promise<boolean> {
+    if (this.templateKnown === undefined) {
+      try {
+        await this.gl.rawFile(this.project.id, EARLY_TEMPLATE_PATH, this.project.default_branch);
+        this.templateKnown = true;
+      } catch (e) {
+        if (e instanceof GitLabError && e.status === 404) this.templateKnown = false;
+        else throw e;
+      }
+    }
+    return this.templateKnown;
+  }
+
+  /**
+   * Proposes the Capacity request template through a merge request on the follow-ups project (and creates the
+   * `capacity-request` label its quick action needs). Returns the merge request's URL; an open one is reused.
+   */
+  async proposeEarlyTemplate(): Promise<string> {
+    const branch = 'arch/capacity-request-template';
+    const open = (await this.gl.mergeRequests(this.project.id)).find((m) => m.source_branch === branch);
+    if (open) return open.web_url;
+    try {
+      await this.gl.createLabel(this.project.id, EARLY_REQUEST_LABEL, '#0e7490', 'An early request for the architecture team\'s capacity (Arch)');
+    } catch (e) {
+      if (!(e instanceof GitLabError && e.status === 409)) throw e;
+    }
+    await this.gl.commit(this.project.id, {
+      branch,
+      start_branch: this.project.default_branch,
+      commit_message: 'Add the Capacity request issue template (Arch)',
+      actions: [{ action: 'create', file_path: EARLY_TEMPLATE_PATH, content: EARLY_TEMPLATE }],
+    });
+    const mr = await this.gl.createMergeRequest(this.project.id, {
+      source_branch: branch,
+      target_branch: this.project.default_branch,
+      title: 'Add the Capacity request issue template',
+      description:
+        'Teams that need the architecture team before they have an epic or issue open an issue from this template. Arch reads its lines and shows it under Planning > Requests.',
+      remove_source_branch: true,
+    });
+    return mr.web_url;
+  }
+
+  /**
+   * Answers an early request on its issue in the follow-ups project: the same `arch::` label and comment as a team
+   * request; a decline also closes the issue. `close` closes it (e.g. once the team's own issue exists).
+   */
+  async answerEarly(r: EarlyRequest, a: RequestAnswer | 'close', message: string): Promise<void> {
+    const pid = this.project.id;
+    if (a === 'close') {
+      await this.gl.addNote(pid, r.iid, message.trim());
+      await this.gl.updateIssue(pid, r.iid, { state_event: 'close' });
+    } else {
+      const others: string[] = Object.values(REQUEST_LABELS).filter((l) => l !== REQUEST_LABELS[a]);
+      await this.gl.updateIssue(pid, r.iid, { add_labels: REQUEST_LABELS[a], remove_labels: others.join(','), ...(a === 'declined' ? { state_event: 'close' } : {}) });
+      await this.gl.addNote(pid, r.iid, `${REQUEST_MARKER(a)}\n${message.trim()}`);
+      const i = this.earlyIssues.find((x) => x.iid === r.iid);
+      if (i) i.labels = [...i.labels.filter((l) => !others.includes(l) && l !== REQUEST_LABELS[a]), REQUEST_LABELS[a]];
+    }
+    if (a === 'close' || a === 'declined') this.earlyIssues = this.earlyIssues.filter((x) => x.iid !== r.iid);
+  }
+
   /** Explains a group GraphQL didn't return: not signed in, no such path, or found by REST but not by GraphQL. */
   private async whyNoGroup(path: string, signedIn: boolean): Promise<string> {
     if (!signedIn)
@@ -368,6 +439,7 @@ export class Service {
       this.gl.issues(pid, { state: 'all', labels: LABELS.decision }),
       this.gl.issues(pid, { state: 'all', labels: LABELS.meeting }),
     ]);
+    this.earlyIssues = batches[0].filter((i) => i.labels.includes(EARLY_REQUEST_LABEL));
     const map = new Map<number, Item>();
     for (const issue of batches.flat()) {
       const it = toItem(issue);
@@ -377,8 +449,14 @@ export class Service {
   }
 
   /** Issues of the follow-ups project changed since `since` (an ISO instant), in any state: one cheap query for background refresh (§5). */
-  changedIssues(since: string) {
-    return this.gl.issues(this.project.id, { state: 'all', updated_after: since });
+  async changedIssues(since: string) {
+    const changed = await this.gl.issues(this.project.id, { state: 'all', updated_after: since });
+    // Early capacity requests aren't items: keep their list current here.
+    for (const i of changed) {
+      this.earlyIssues = this.earlyIssues.filter((x) => x.iid !== i.iid);
+      if (i.state === 'opened' && i.labels.includes(EARLY_REQUEST_LABEL)) this.earlyIssues.push(i);
+    }
+    return changed;
   }
 
   /**

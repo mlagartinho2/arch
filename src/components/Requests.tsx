@@ -4,12 +4,17 @@ import {
   ANSWER_LABEL,
   answerText,
   capacityRequests,
+  earlyAnswerText,
+  earlyImpact,
+  earlyRequests,
+  EARLY_TEMPLATE_NAME,
   fmtDays,
   incrementOf,
   incrementWindow,
   requestImpact,
   type CapacityConfig,
   type CapacityRequest,
+  type EarlyRequest,
   type RequestAnswer,
 } from '../lib/capacity';
 import { MarkdownEditor, type EditorHandle } from '../editor/MarkdownEditor';
@@ -40,6 +45,14 @@ function Requests({ cfg }: { cfg: CapacityConfig }) {
   const [who, setWho] = useState('');
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [ask, setAsk] = useState<{ r: CapacityRequest; a: RequestAnswer; anchor: HTMLElement } | null>(null);
+  const [askEarly, setAskEarly] = useState<{ r: EarlyRequest; a: RequestAnswer | 'close'; anchor: HTMLElement } | null>(null);
+  const early = useMemo(() => earlyRequests(svc.earlyIssues, svc.topics.topics, today), [svc.earlyIssues, svc.topics, today, tick]);
+  const earlyMine = early.filter((r) => !who || r.people.includes(who));
+  const earlyByTab: Record<Tab, EarlyRequest[]> = {
+    open: earlyMine.filter((r) => !r.answer),
+    planning: earlyMine.filter((r) => r.answer === 'planning'),
+    answered: earlyMine.filter((r) => r.answer === 'accepted'),
+  };
   const [busy, setBusy] = useState(false);
   const all = useMemo(() => (plan.load ? capacityRequests(cfg, plan.load.issues, cur) : []), [cfg, plan.load, cur, tick]);
   const mine = all.filter((r) => !who || r.people.includes(who));
@@ -49,7 +62,7 @@ function Requests({ cfg }: { cfg: CapacityConfig }) {
     answered: mine.filter((r) => r.answer === 'accepted'),
   };
   const list = byTab[tab];
-  const people = [...new Set(all.flatMap((r) => r.people))].sort((a, b) => person(a).name.localeCompare(person(b).name));
+  const people = [...new Set([...all.flatMap((r) => r.people), ...early.flatMap((r) => r.people)])].sort((a, b) => person(a).name.localeCompare(person(b).name));
 
   const answer = async (r: CapacityRequest, a: RequestAnswer, message: string) => {
     await svc.answerRequest(r, a, message);
@@ -66,6 +79,19 @@ function Requests({ cfg }: { cfg: CapacityConfig }) {
     try {
       await answer(r, a, message);
       toast(`${ANSWER_LABEL[a]}: ${r.issue.title}`);
+    } catch (e) {
+      toast((e as Error).message, 'err');
+    } finally {
+      setBusy(false);
+    }
+  };
+  const sendEarly = async (r: EarlyRequest, a: RequestAnswer | 'close', message: string) => {
+    setAskEarly(null);
+    setBusy(true);
+    try {
+      await svc.answerEarly(r, a, message);
+      toast(`${a === 'close' ? 'Closed' : ANSWER_LABEL[a]}: ${r.title}`);
+      setTick((n) => n + 1);
     } catch (e) {
       toast((e as Error).message, 'err');
     } finally {
@@ -110,7 +136,7 @@ function Requests({ cfg }: { cfg: CapacityConfig }) {
                 setPicked(new Set());
               }}
             >
-              {t === 'open' ? 'To answer' : t === 'planning' ? 'Quarter Planning' : 'Accepted'} <span className="count">{byTab[t].length}</span>
+              {t === 'open' ? 'To answer' : t === 'planning' ? 'Quarter Planning' : 'Accepted'} <span className="count">{byTab[t].length + earlyByTab[t].length}</span>
             </button>
           ))}
         </div>
@@ -129,6 +155,15 @@ function Requests({ cfg }: { cfg: CapacityConfig }) {
         )}
       </div>
       <Problems plan={plan} />
+      <EarlyTemplate />
+      {earlyByTab[tab].length > 0 && (
+        <section className="req-group" id="early-requests">
+          <h4>Early requests · no team issue yet · {earlyByTab[tab].length}</h4>
+          {earlyByTab[tab].map((r) => (
+            <EarlyRow key={r.iid} r={r} cfg={cfg} all={plan.load?.issues ?? []} busy={busy} onAnswer={(a, anchor) => setAskEarly({ r, a, anchor })} />
+          ))}
+        </section>
+      )}
       {!plan.load ? (
         !plan.error && (
           <div className="loading-inline">
@@ -136,6 +171,7 @@ function Requests({ cfg }: { cfg: CapacityConfig }) {
           </div>
         )
       ) : !list.length ? (
+        earlyByTab[tab].length ? null : (
         <div className="empty-inline muted" id="req-empty">
           {tab === 'open'
             ? 'No request waits for an answer. A team asks by assigning one of you on an issue under one of its epics.'
@@ -143,6 +179,7 @@ function Requests({ cfg }: { cfg: CapacityConfig }) {
               ? 'Nothing kept for Quarter Planning.'
               : 'No accepted requests yet.'}
         </div>
+        )
       ) : (
         groups.map((inc) => {
           const rs = list.filter((r) => r.issue.epic.increment === inc);
@@ -195,7 +232,34 @@ function Requests({ cfg }: { cfg: CapacityConfig }) {
       </p>
       {ask && (
         <Popover anchor={ask.anchor} onClose={() => setAsk(null)} wide>
-          <AnswerBox r={ask.r} a={ask.a} onSend={(m) => send(ask.r, ask.a, m)} />
+          <AnswerBox
+            title={ask.r.issue.title}
+            a={ask.a}
+            start={answerText(ask.a, ask.r)}
+            hint={
+              ask.a === 'declined'
+                ? `Say why, after the colon. Posts the comment on ${ask.r.issue.path}#${ask.r.issue.iid}, sets arch::declined and unassigns ${ask.r.people.map((u) => '@' + u).join(', ')}.`
+                : `Posts the comment on ${ask.r.issue.path}#${ask.r.issue.iid} and sets arch::${ask.a}.`
+            }
+            onSend={(m) => send(ask.r, ask.a, m)}
+          />
+        </Popover>
+      )}
+      {askEarly && (
+        <Popover anchor={askEarly.anchor} onClose={() => setAskEarly(null)} wide>
+          <AnswerBox
+            title={askEarly.r.title}
+            a={askEarly.a}
+            start={askEarly.a === 'close' ? 'Closing this request: the team has planned it in GitLab.' : earlyAnswerText(askEarly.a, askEarly.r)}
+            hint={
+              askEarly.a === 'close'
+                ? `Posts the comment and closes #${askEarly.r.iid}.`
+                : askEarly.a === 'declined'
+                  ? `Say why, after the colon. Posts the comment on #${askEarly.r.iid}, sets arch::declined and closes it.`
+                  : `Posts the comment on #${askEarly.r.iid} and sets arch::${askEarly.a}.`
+            }
+            onSend={(m) => sendEarly(askEarly.r, askEarly.a, m)}
+          />
         </Popover>
       )}
     </div>
@@ -272,8 +336,7 @@ function RequestRow({
 }
 
 /** The answer's message, in the compact editor (it goes to GitLab as a comment). A decline needs a reason. */
-function AnswerBox({ r, a, onSend }: { r: CapacityRequest; a: RequestAnswer; onSend: (message: string) => void }) {
-  const start = answerText(a, r);
+function AnswerBox({ title, a, start, hint, onSend }: { title: string; a: RequestAnswer | 'close'; start: string; hint: string; onSend: (message: string) => void }) {
   const [text, setText] = useState(start);
   const editor = useRef<EditorHandle>(null);
   const unknown = useUnknownUsers(mentionsIn(text));
@@ -286,11 +349,11 @@ function AnswerBox({ r, a, onSend }: { r: CapacityRequest; a: RequestAnswer; onS
   }, []);
   const latest = useRef(() => {});
   latest.current = () => ok && onSend(text);
-  const verb = a === 'accepted' ? 'Accept' : a === 'planning' ? 'Keep for Quarter Planning' : 'Decline';
+  const verb = a === 'accepted' ? 'Accept' : a === 'planning' ? 'Keep for Quarter Planning' : a === 'close' ? 'Close' : 'Decline';
   return (
     <div className="nudge-box" id="answer-box" data-answer={a}>
       <b style={{ fontSize: 13 }}>
-        {verb}: {r.issue.title}
+        {verb}: {title}
       </b>
       <div className="ed-card composer">
         <FormatTools editor={editor} compact />
@@ -310,14 +373,166 @@ function AnswerBox({ r, a, onSend }: { r: CapacityRequest; a: RequestAnswer; onS
         />
       </div>
       <span className="muted small">
-        {a === 'declined'
-          ? `Say why, after the colon. Posts the comment on ${r.issue.path}#${r.issue.iid}, sets arch::declined and unassigns ${r.people.map((u) => '@' + u).join(', ')}.`
-          : `Posts the comment on ${r.issue.path}#${r.issue.iid} and sets arch::${a}.`}{' '}
-        {MOD}+Enter sends.
+        {hint} {MOD}+Enter sends.
       </span>
       <button type="button" className={a === 'declined' ? 'primary sm danger' : 'primary sm'} id="answer-send" disabled={!ok} onClick={() => latest.current()}>
         {verb}
       </button>
+    </div>
+  );
+}
+
+/** The Capacity request template: propose it (merge request) when the follow-ups project lacks it, else link to it. */
+function EarlyTemplate() {
+  const { svc, toast } = useApp();
+  const [state, setState] = useState<{ has?: boolean; mr?: string; busy?: boolean; error?: string }>({});
+  useEffect(() => {
+    let live = true;
+    svc.hasEarlyTemplate().then(
+      (has) => live && setState({ has }),
+      (e) => live && setState({ error: (e as Error).message }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [svc]);
+  const newUrl = `${svc.project.web_url}/-/issues/new?issuable_template=${encodeURIComponent(EARLY_TEMPLATE_NAME)}`;
+  if (state.error || state.has === undefined) return null;
+  if (state.has)
+    return (
+      <div className="banner inline req-template" id="early-template">
+        <span>
+          Teams that need you before they have an issue ask with the <b>{EARLY_TEMPLATE_NAME}</b> template:{' '}
+          <a href={newUrl} target="_blank" rel="noreferrer">
+            New capacity request ↗
+          </a>
+        </span>
+        <button
+          type="button"
+          className="ghost sm"
+          onClick={async () => {
+            await navigator.clipboard.writeText(newUrl);
+            toast('Link copied: share it with the teams');
+          }}
+        >
+          Copy link for teams
+        </button>
+      </div>
+    );
+  return (
+    <div className="banner inline req-template" id="early-template">
+      <span>
+        Teams that need you before they have an issue can ask with an issue template in {svc.project.path_with_namespace}.{' '}
+        {state.mr && (
+          <a href={state.mr} target="_blank" rel="noreferrer" id="early-template-mr">
+            Review the merge request ↗
+          </a>
+        )}
+      </span>
+      {!state.mr && (
+        <button
+          type="button"
+          className="ghost sm"
+          id="early-template-add"
+          disabled={state.busy}
+          onClick={async () => {
+            setState((s) => ({ ...s, busy: true }));
+            try {
+              const mr = await svc.proposeEarlyTemplate();
+              setState({ has: false, mr });
+              toast('Template proposed in a merge request');
+            } catch (e) {
+              setState({ has: false });
+              toast((e as Error).message, 'err');
+            }
+          }}
+        >
+          {state.busy ? 'Proposing…' : 'Propose the template'}
+        </button>
+      )}
+    </div>
+  );
+}
+
+function EarlyRow({
+  r,
+  cfg,
+  all,
+  busy,
+  onAnswer,
+}: {
+  r: EarlyRequest;
+  cfg: CapacityConfig;
+  all: Parameters<typeof earlyImpact>[2];
+  busy: boolean;
+  onAnswer: (a: RequestAnswer | 'close', anchor: HTMLElement) => void;
+}) {
+  const { svc } = useApp();
+  const person = usePerson();
+  const impact = earlyImpact(cfg, r, all);
+  const f = r.form;
+  const domains = f.domains.map((d) => svc.topics.topics.find((t) => t.id === d)?.name ?? d);
+  return (
+    <div className="req-row early" data-early={r.iid} data-issue={r.title}>
+      <div className="req-main">
+        <div className="req-title">
+          {f.team ? <span className="cap-tag team">{f.team}</span> : null}
+          <a href={r.webUrl} target="_blank" rel="noreferrer">
+            {r.title}
+          </a>
+          {f.increment && <span className="cap-tag inc">{f.increment}</span>}
+        </div>
+        <div className="muted small">
+          #{r.iid} by {person(r.author).name} on {r.created}
+          {f.days !== undefined && <> · {fmtDays(f.days)} asked</>}
+          {domains.length > 0 && <> · {domains.join(', ')}</>}
+          {f.link && <> · {/^https?:\/\//.test(f.link) ? <a href={f.link} target="_blank" rel="noreferrer">link</a> : f.link}</>}
+        </div>
+        {f.problems.length > 0 && (
+          <div className="req-problems small" title="Ask the team to fix the issue's lines">
+            ⚠ {f.problems.join(' · ')}
+          </div>
+        )}
+      </div>
+      <div className="req-people">
+        {impact.length ? (
+          impact.map((p) => (
+            <div key={p.username} className="req-person">
+              <Avatar user={person(p.username)} size={20} />
+              <span>{person(p.username).name}</span>
+              {p.tracked && f.increment ? (
+                <span className="muted small" title={`In ${f.increment}, if accepted`}>
+                  {fmtDays(p.days)} · load <Pct pct={p.pct} /> → <Pct pct={p.after} />
+                </span>
+              ) : (
+                <span className="muted small">{p.tracked ? 'no quarter' : 'not in topics.yml'}</span>
+              )}
+            </div>
+          ))
+        ) : (
+          <span className="muted small">Nobody named yet</span>
+        )}
+      </div>
+      <div className="req-actions">
+        {r.answer !== 'accepted' && (
+          <button type="button" className="ghost sm" data-answer="accepted" disabled={busy} onClick={(e) => onAnswer('accepted', e.currentTarget)}>
+            Accept
+          </button>
+        )}
+        {!r.answer && (
+          <button type="button" className="ghost sm" data-answer="planning" disabled={busy} onClick={(e) => onAnswer('planning', e.currentTarget)}>
+            Quarter Planning
+          </button>
+        )}
+        {r.answer === 'accepted' && (
+          <button type="button" className="ghost sm" data-answer="close" disabled={busy} onClick={(e) => onAnswer('close', e.currentTarget)} title="The team has its own issue now">
+            Close
+          </button>
+        )}
+        <button type="button" className="ghost sm danger" data-answer="declined" disabled={busy} onClick={(e) => onAnswer('declined', e.currentTarget)}>
+          Decline
+        </button>
+      </div>
     </div>
   );
 }
