@@ -5,6 +5,10 @@ import { DEMO_TOPICS_YML, createFakeGitLab, seedDb } from '../src/lib/demo';
 import { demoSettings } from '../src/lib/settings';
 import { parseTopicsYaml, topicsPeople } from '../src/lib/topics';
 import {
+  answerNote,
+  answerText,
+  capacityRequests,
+  requestImpact,
   capacityOverview,
   daysByTeam,
   incrementBars,
@@ -369,3 +373,51 @@ describe('capacity overview (for management)', () => {
 });
 
 const round = (n: number) => Math.round(n * 10) / 10;
+
+describe('requests: other teams asking for our capacity', () => {
+  const setup = async () => {
+    const fake = createFakeGitLab(seedDb(today));
+    const svc = new Service(new GitLab('https://gitlab.demo.local', 't', fake.fetch), demoSettings);
+    await svc.init();
+    const cfg = svc.topics.capacity!;
+    const load = async () => (await svc.loadPlan(incrementWindow(today).filter((i) => i >= '26Q4'))).issues;
+    return { svc, cfg, load };
+  };
+
+  it("lists other teams' open issues assigned to us, with their answer and what accepting does to the load", async () => {
+    const { cfg, load } = await setup();
+    const all = await load();
+    const rs = capacityRequests(cfg, all, '26Q4');
+    expect(rs.every((r) => r.issue.epic.team !== null && r.issue.open)).toBe(true);
+    expect(rs.filter((r) => !r.answer)).toHaveLength(22);
+    expect(rs.filter((r) => r.answer === 'planning').map((r) => r.issue.title)).toEqual(['KYC API review']);
+    expect(rs.filter((r) => r.answer === 'accepted')).toHaveLength(6);
+    expect(rs.map((r) => r.issue.title)).not.toContain('Virtual threads spike'); // done
+    expect(rs.map((r) => r.issue.title)).not.toContain('GraphQL gateway evaluation'); // dropped
+    const batch = rs.find((r) => r.issue.title === 'Batch framework choice')!;
+    expect(requestImpact(cfg, batch, all)).toEqual([expect.objectContaining({ username: 'lukas.brunner', days: 8, pct: 129, without: 110 })]);
+    expect(answerText('accepted', batch)).toBe('Accepted by the architecture team: @lukas.brunner will work on this in 26Q4.');
+    expect(answerNote('declined', batch, 'No time.')).toBe('<!-- arch:request=declined -->\nNo time.\n\n/unassign @lukas.brunner');
+  });
+
+  it('answers on the team issue: label and comment, a decline unassigns us, and the plan follows', async () => {
+    const { svc, cfg, load } = await setup();
+    let all = await load();
+    const find = (t: string) => capacityRequests(cfg, all, '26Q4').find((r) => r.issue.title === t);
+    await svc.answerRequest(find('Batch framework choice')!, 'declined', "Can't: full.");
+    await svc.answerRequest(find('KYC API review')!, 'accepted', 'Yes.');
+    all = await load(); // from the cache, updated in place
+    expect(find('Batch framework choice')).toBeUndefined();
+    expect(personLoad(cfg, 'lukas.brunner', '26Q4', all).booked).toBe(46);
+    expect(find('KYC API review')?.answer).toBe('accepted');
+    // GitLab has it too: read again from the fake.
+    svc.clearPlan();
+    all = await load();
+    expect(find('Batch framework choice')).toBeUndefined();
+    const kyc = find('KYC API review')!;
+    expect(kyc.issue.labels).toContain('arch::accepted');
+    expect(kyc.issue.labels).not.toContain('arch::planning');
+    const notes = await svc.gl.notes(kyc.issue.path, kyc.issue.iid);
+    expect(notes[0].body).toBe('<!-- arch:request=accepted -->\nYes.');
+  });
+});

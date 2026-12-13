@@ -98,6 +98,8 @@ interface FakeWorkItem {
   labels: string[];
   assignees: string[];
   weight: number | null;
+  /** Comments (the capacity planner's answers to requests) */
+  notes?: string[];
 }
 
 interface FakeEpic {
@@ -111,7 +113,7 @@ interface FakeEpic {
 }
 
 const BASE = 'https://gitlab.demo.local';
-const STORE_KEY = 'arch.demo-db.v6';
+const STORE_KEY = 'arch.demo-db.v7';
 
 const users: GlUser[] = [
   { id: 1, username: 'marco', name: 'Marco' },
@@ -635,6 +637,16 @@ function seedEpics(today: string): FakeEpic[] {
   ];
   let iid = 0;
   const per: Record<string, number> = {};
+  // Requests already answered (v0.21): the rest of the other teams' open issues wait for an answer.
+  const ANSWERED: Record<string, string> = {
+    'Java 21 migration support': 'arch::accepted',
+    'Release train for Payments': 'arch::accepted',
+    'Threat model for the card vault': 'arch::accepted',
+    'Feature store review': 'arch::accepted',
+    'Onboarding UI review': 'arch::accepted',
+    'REST guideline for Onboarding v2': 'arch::accepted',
+    'KYC API review': 'arch::planning',
+  };
   const HEALTH: Record<string, string> = {
     'Event-driven integration (Kafka)': 'onTrack',
     'API error format v2 rollout': 'onTrack',
@@ -652,7 +664,10 @@ function seedEpics(today: string): FakeEpic[] {
       title: t,
       path: `${group}/commons`,
       state: st === 'd' || st === 'x' ? 'CLOSED' : 'OPEN',
-      labels: st === 'p' ? ['status::In Progress'] : st === 'd' ? ['status::Done'] : st === 'x' ? ['status::Ready'] : ['status::Backlog'],
+      labels: [
+        ...(st === 'p' ? ['status::In Progress'] : st === 'd' ? ['status::Done'] : st === 'x' ? ['status::Ready'] : ['status::Backlog']),
+        ...(ANSWERED[t] ? [ANSWERED[t]] : []),
+      ],
       assignees: [who],
       weight,
     })),
@@ -823,6 +838,36 @@ export function createFakeGitLab(initial?: Db, persist = false) {
       );
     }
 
+    // ---------- a team's Commons issue (an epic's child): answers to capacity requests ----------
+    if ((m = path.match(/^\/projects\/([^/]+)\/issues\/(\d+)(\/notes)?$/))) {
+      const wpath = decodeURIComponent(m[1]);
+      const wi = (db.epics ?? []).flatMap((e) => e.children).find((c) => c.path === wpath && c.iid === Number(m![2]));
+      if (wi) {
+        if (!m[3] && method === 'PUT') {
+          const add = String(body.add_labels ?? '').split(',').filter(Boolean);
+          const rm = String(body.remove_labels ?? '').split(',').filter(Boolean);
+          // Scoped labels: adding scope::value replaces the issue's other label of that scope.
+          const scopes = add.filter((l) => l.includes('::')).map((l) => l.slice(0, l.lastIndexOf('::') + 2));
+          wi.labels = wi.labels.filter((l) => !rm.includes(l) && !scopes.some((sc) => l.startsWith(sc)));
+          for (const l of add) if (!wi.labels.includes(l)) wi.labels.push(l);
+          save();
+          return json({ iid: wi.iid, title: wi.title, labels: wi.labels, state: wi.state === 'OPEN' ? 'opened' : 'closed' });
+        }
+        if (m[3] && method === 'POST') {
+          // Quick actions: /unassign @user takes the person off the issue; the rest is the comment.
+          const text: string[] = [];
+          for (const line of String(body.body).split('\n')) {
+            const un = line.match(/^\/unassign\s+@(\S+)\s*$/);
+            if (un) wi.assignees = wi.assignees.filter((u) => u !== un[1]);
+            else text.push(line);
+          }
+          (wi.notes ??= []).push(text.join('\n').trim());
+          save();
+          return json({ id: ++db.seq, body: text.join('\n').trim(), author: me, created_at: now, system: false }, 201);
+        }
+        if (m[3]) return json((wi.notes ?? []).map((b, n) => ({ id: n + 1, body: b, author: me, created_at: '', system: false })).reverse()); // newest first
+      }
+    }
     if (!(m = path.match(/^\/projects\/([^/]+)(\/.*)?$/))) return json({ message: '404 Not Found' }, 404);
     const p = proj(m[1]);
     if (!p) return json({ message: '404 Project Not Found' }, 404);

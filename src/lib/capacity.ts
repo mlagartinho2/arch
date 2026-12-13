@@ -567,6 +567,85 @@ export function overviewSlug(key: string): string {
   return `capacity/${key.replace(/\+/g, '-')}`;
 }
 
+// ---------- requests: other teams asking for our capacity (v0.21) ----------
+
+/**
+ * A team asks for one of us by assigning them on an issue under one of its epics. The answer is a scoped label on
+ * that issue (one per issue: it answers for every tracked person on it) and a comment.
+ */
+export const REQUEST_LABELS = {
+  accepted: 'arch::accepted',
+  planning: 'arch::planning',
+  declined: 'arch::declined',
+} as const;
+export type RequestAnswer = keyof typeof REQUEST_LABELS;
+export const ANSWER_LABEL: Record<RequestAnswer, string> = { accepted: 'Accepted', planning: 'For Quarter Planning', declined: 'Declined' };
+export const REQUEST_MARKER = (a: RequestAnswer) => `<!-- arch:request=${a} -->`;
+
+export function requestAnswer(labels: string[]): RequestAnswer | undefined {
+  for (const [a, l] of Object.entries(REQUEST_LABELS)) if (labels.includes(l)) return a as RequestAnswer;
+  return undefined;
+}
+
+export interface CapacityRequest {
+  issue: PlanIssue;
+  /** Tracked people assigned on it */
+  people: string[];
+  answer?: RequestAnswer;
+}
+
+/**
+ * Other teams' open issues, not yet started or in progress, assigned to one of us, in `from` or a later increment:
+ * one request per issue, earliest increment first, then team and title.
+ */
+export function capacityRequests(cfg: CapacityConfig, all: PlanIssue[], from: Increment): CapacityRequest[] {
+  const seen = new Set<string>();
+  const out: CapacityRequest[] = [];
+  for (const i of all) {
+    if (i.epic.team === null || !i.open || i.status === 'done' || i.status === 'dropped' || i.epic.increment < from) continue;
+    if (seen.has(i.key)) continue;
+    const people = trackedAssignees(i, cfg);
+    if (!people.length) continue;
+    seen.add(i.key);
+    out.push({ issue: i, people, answer: requestAnswer(i.labels) });
+  }
+  return out.sort(
+    (a, b) =>
+      a.issue.epic.increment.localeCompare(b.issue.epic.increment) ||
+      (a.issue.epic.team ?? '').localeCompare(b.issue.epic.team ?? '') ||
+      a.issue.title.localeCompare(b.issue.title),
+  );
+}
+
+/** A person's load in the request's increment with it and without it (what accepting means). */
+export function requestImpact(cfg: CapacityConfig, r: CapacityRequest, all: PlanIssue[]) {
+  const inc = r.issue.epic.increment;
+  const without = all.filter((i) => i.key !== r.issue.key);
+  return r.people.map((u) => {
+    const w = personLoad(cfg, u, inc, all);
+    return { username: u, days: share(r.issue, cfg), pct: w.pct, without: personLoad(cfg, u, inc, without).pct, available: w.available, booked: w.booked };
+  });
+}
+
+/** The message a request answer starts with; the person can change it before it is sent (a decline needs a reason after it). */
+export function answerText(a: RequestAnswer, r: CapacityRequest): string {
+  const who = r.people.map((u) => `@${u}`).join(' and ');
+  const inc = r.issue.epic.increment;
+  if (a === 'accepted') return `Accepted by the architecture team: ${who} will work on this in ${inc}.`;
+  if (a === 'planning') return `The architecture team will look at this at the next Quarter Planning; ${who} stays assigned until then.`;
+  return `The architecture team can't take this on in ${inc}: `;
+}
+
+/**
+ * The comment posted on the team's issue: the marker, the message and, when declined, quick actions that take our
+ * people off the issue.
+ */
+export function answerNote(a: RequestAnswer, r: CapacityRequest, message: string): string {
+  const lines = [REQUEST_MARKER(a), message.trim()];
+  if (a === 'declined') lines.push('', ...r.people.map((u) => `/unassign @${u}`));
+  return lines.join('\n');
+}
+
 // ---------- GitLab GraphQL (work items API: epics and their child issues) ----------
 
 /**

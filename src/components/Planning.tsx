@@ -39,7 +39,7 @@ import { Avatar, Empty } from './ui';
 // ---------- data ----------
 
 /** The plan for some increments; read again when the app reloads (↻ or the periodic full reload). */
-function usePlan(incs: Increment[]) {
+export function usePlan(incs: Increment[]) {
   const { svc, planEpoch } = useApp();
   const key = incs.join(',');
   const [state, setState] = useState<{ key: string; load?: PlanLoad; error?: string }>({ key: '' });
@@ -66,7 +66,7 @@ function routeParts(hash: string, view: string): string[] {
     .map(decodeURIComponent);
 }
 
-function usePerson() {
+export function usePerson() {
   const { userMap } = useApp();
   return (u: string): GlUser => userMap.get(u) ?? { id: 0, username: u, name: u };
 }
@@ -81,13 +81,13 @@ function useRoles() {
   };
 }
 
-const incTitle = (inc: Increment) => {
+export const incTitle = (inc: Increment) => {
   const { start, end } = incrementDates(inc);
   const f = (s: string) => new Date(`${s}T12:00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
   return `${inc} (${f(start)} – ${f(end)})`;
 };
 
-function NoCapacity() {
+export function NoCapacity() {
   const { svc } = useApp();
   return (
     <Empty>
@@ -149,7 +149,7 @@ function ScopePicker({ scope, base, user }: { scope: Scope; base: 'overview' | '
   );
 }
 
-function Problems({ plan }: { plan: { load?: PlanLoad; error?: string } }) {
+export function Problems({ plan }: { plan: { load?: PlanLoad; error?: string } }) {
   if (plan.error) return <div className="banner err">Couldn't read the plan: {plan.error}</div>;
   if (!plan.load?.problems.length) return null;
   return (
@@ -185,9 +185,9 @@ export function LoadBar({ p, scale, small }: { p: PersonLoad; scale: number; sma
   );
 }
 
-const Pct = ({ pct }: { pct: number }) => <span className={`pct ${loadBand(pct)}`}>{pct}%</span>;
+export const Pct = ({ pct }: { pct: number }) => <span className={`pct ${loadBand(pct)}`}>{pct}%</span>;
 
-const TeamTag = ({ team }: { team: string | null }) => (team === null ? <span className="cap-tag own">ours</span> : <span className="cap-tag team">{team}</span>);
+export const TeamTag = ({ team }: { team: string | null }) => (team === null ? <span className="cap-tag own">ours</span> : <span className="cap-tag team">{team}</span>);
 
 const Weight = ({ i }: { i: PlanIssue }) => (i.weight === undefined ? <span className="cap-tag unsized">no weight</span> : <span className="num">{fmtDays(i.weight)}</span>);
 
@@ -800,7 +800,7 @@ function PersonView({ cfg, username, scope }: { cfg: CapacityConfig; username: s
   );
 }
 
-const StatusTag = ({ s }: { s: PlanStatus }) => <span className={`st-tag st-${s}`}>{STATUS_LABEL[s]}</span>;
+export const StatusTag = ({ s }: { s: PlanStatus }) => <span className={`st-tag st-${s}`}>{STATUS_LABEL[s]}</span>;
 
 // ---------- board ----------
 
