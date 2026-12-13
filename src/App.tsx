@@ -21,6 +21,7 @@ import { DecisionsView, FocusView, DigestView, MeetingsView, MineView, WaitingVi
 import { Standards } from './components/Standards';
 import { MatrixView, TopicsScreen, useHash } from './components/Topics';
 import { BoardView, LoadView, OverviewView } from './components/Planning';
+import { RequestsView } from './components/Requests';
 import { JUMP_KEYS, MeetingActions, Nav } from './components/Nav';
 import { KindTag } from './components/ui';
 import { ArchMark } from './components/ArchMark';
@@ -41,6 +42,7 @@ const TITLES: Record<View, string> = {
   overview: 'Capacity overview',
   load: 'Team load',
   board: 'Team board',
+  requests: 'Requests',
 };
 
 function viewFromHash(fallback: View = 'focus'): View {
@@ -495,6 +497,7 @@ export default function App() {
             {view === 'overview' && <OverviewView />}
             {view === 'load' && <LoadView />}
             {view === 'board' && <BoardView />}
+            {view === 'requests' && <RequestsView />}
           </div>
         </main>
 

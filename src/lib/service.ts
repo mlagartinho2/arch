@@ -16,7 +16,18 @@ import {
   type ComponentScan,
   type Tech,
 } from './components';
-import { epicsQuery, overviewSlug, planIssuesFromEpics, type GqlEpicPage, type Increment, type PlanIssue } from './capacity';
+import {
+  answerNote,
+  epicsQuery,
+  overviewSlug,
+  planIssuesFromEpics,
+  REQUEST_LABELS,
+  type CapacityRequest,
+  type GqlEpicPage,
+  type Increment,
+  type PlanIssue,
+  type RequestAnswer,
+} from './capacity';
 import {
   EMPTY_TOPICS,
   campaignDescription,
@@ -288,6 +299,30 @@ export class Service {
       throw e;
     }
     return this.gl.wikiUrl(t, slug);
+  }
+
+  /**
+   * Answers a team's request on its issue (v0.21): the scoped label `arch::<answer>` (GitLab creates it in the project
+   * if it's missing) and a comment; a decline also unassigns our people (quick actions in the comment). The plan read
+   * so far is updated in place, so the screens follow without reading every group again.
+   */
+  async answerRequest(r: CapacityRequest, a: RequestAnswer, message: string): Promise<void> {
+    const { path, iid } = r.issue;
+    const others: string[] = Object.values(REQUEST_LABELS).filter((l) => l !== REQUEST_LABELS[a]);
+    try {
+      await this.gl.updateIssue(path, iid, { add_labels: REQUEST_LABELS[a], remove_labels: others.join(',') });
+      await this.gl.addNote(path, iid, answerNote(a, r, message));
+    } catch (e) {
+      if (e instanceof GitLabError && (e.status === 403 || e.status === 404))
+        throw new Error(`GitLab didn't let you change ${path}#${iid} (${e.status}): answering needs at least the Planner or Reporter role in that project.`);
+      throw e;
+    }
+    for (const v of this.planCache.values())
+      for (const i of v.issues) {
+        if (i.key !== r.issue.key) continue;
+        i.labels = [...i.labels.filter((l) => !others.includes(l) && l !== REQUEST_LABELS[a]), REQUEST_LABELS[a]];
+        if (a === 'declined') i.assignees = i.assignees.filter((u) => !r.people.includes(u));
+      }
   }
 
   /** Explains a group GraphQL didn't return: not signed in, no such path, or found by REST but not by GraphQL. */

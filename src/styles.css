@@ -1102,3 +1102,18 @@ span.who { display: inline-flex; align-items: center; gap: 6px; }
 .health.atRisk { color: var(--err); }
 .health.atRisk::before { content: '■'; }
 @media (max-width: 1100px) { .ov-cols { grid-template-columns: 1fr; } }
+/* requests (v0.21) */
+.req-group { margin-bottom: 16px; }
+.req-group h4 { margin: 10px 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--ink-2); display: flex; gap: 8px; align-items: center; }
+.req-row { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(220px, 300px) auto; gap: 14px; align-items: center; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 14px; margin-bottom: 8px; font-size: 13px; }
+.req-row:not(:has(> input)) { grid-template-columns: minmax(0, 1fr) minmax(220px, 300px) auto; }
+.req-title { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-weight: 600; margin-bottom: 3px; }
+.req-title a { color: inherit; }
+.req-main .muted a { color: inherit; }
+.req-people { display: flex; flex-direction: column; gap: 4px; }
+.req-person { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.req-actions { display: flex; gap: 6px; }
+.req-actions button.ghost.danger { background: transparent; color: var(--err); }
+.empty-inline { padding: 24px 0; }
+.req-group h4 input[type='checkbox'], .req-row > input[type='checkbox'] { width: auto; flex: none; margin: 0; padding: 0; }
+.req-actions button[data-answer='accepted'] { font-weight: 600; }

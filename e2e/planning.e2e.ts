@@ -77,4 +77,42 @@ test.describe('capacity planner', () => {
     await expect(page.locator('#published')).toHaveCount(0);
     await expect(page.locator('#ov-initiatives tbody tr')).toHaveCount(2);
   });
+
+  test("requests: answer other teams on their issues; a decline needs a reason and takes us off", async ({ page }) => {
+    await page.locator('[data-nav="requests"]').click();
+    await expect(page).toHaveURL(/#\/requests$/);
+    await expect(page.locator('[data-tab="open"] .count')).toHaveText('22');
+    await expect(page.locator('[data-tab="planning"] .count')).toHaveText('1');
+    const batch = page.locator('.req-row[data-issue="Batch framework choice"]');
+    await expect(batch).toContainText('110%');
+    await expect(batch).toContainText('129%');
+
+    await batch.locator('[data-answer="declined"]').click();
+    await expect(page.locator('#answer-send')).toBeDisabled();
+    await page.locator('#answer-editor .cm-content').click();
+    await page.keyboard.press('Control+End');
+    await page.keyboard.type('we are full this quarter.');
+    await page.locator('#answer-send').click();
+    await expect(batch).toHaveCount(0);
+    await expect(page.locator('[data-tab="open"] .count')).toHaveText('21');
+
+    const cards = page.locator('.req-row[data-issue="Card vault Java client"]');
+    await cards.locator('[data-answer="planning"]').click();
+    await page.locator('#answer-send').click();
+    await expect(cards).toHaveCount(0);
+    await page.locator('[data-tab="planning"]').click();
+    await expect(page.locator('.req-row')).toHaveCount(2);
+
+    await page.locator('[data-tab="open"]').click();
+    await page.locator('#req-person').selectOption('anna.keller');
+    await page.locator('.req-group[data-inc="26Q4"] h4 input').check();
+    await page.locator('#req-accept-picked').click();
+    await expect(page.locator('#req-empty')).toBeVisible();
+    await page.locator('[data-tab="answered"]').click();
+    await expect(page.locator('.req-row[data-issue="Cards frontend review"]')).toBeVisible();
+
+    // Team load follows: Lukas lost the declined 8 days.
+    await page.goto('/#/load');
+    await expect(page.locator('#team-load tr[data-person="lukas.brunner"]')).toContainText('110%');
+  });
 });
