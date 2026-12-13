@@ -52,7 +52,12 @@ export interface PlanEpic {
   increment: Increment;
   /** Team name from topics.yml, or null for the architecture team's own epics */
   team: string | null;
+  /** The epic's health status, when set (GitLab Ultimate) */
+  health?: Health;
 }
+
+export type Health = 'onTrack' | 'needsAttention' | 'atRisk';
+export const HEALTH_LABEL: Record<Health, string> = { onTrack: 'On track', needsAttention: 'Needs attention', atRisk: 'At risk' };
 
 export interface PlanIssue {
   /** Unique across projects: the web URL */
@@ -400,6 +405,168 @@ export function loadMarkdown(t: TeamLoad, name: (u: string) => string): string {
   ].join('\n');
 }
 
+// ---------- capacity overview (for management, v0.20) ----------
+
+export interface InitiativeProgress {
+  epic: PlanEpic;
+  /** Weight of the epic's child issues in the scope, dropped ones left out (everyone's, not only tracked people's) */
+  planned: number;
+  /** Weight of the done ones */
+  done: number;
+  /** done / planned in percent */
+  pct: number;
+  /** Tracked people on it */
+  people: string[];
+  unsized: number;
+}
+
+export interface CapacityOverview {
+  load: TeamLoad;
+  /** Available days nobody has booked yet (per person, so one person's overload doesn't hide another's free days) */
+  free: number;
+  /** Days booked beyond what people have available */
+  overBy: number;
+  /** Share of booked days that goes to other teams, in percent */
+  teamPct: number;
+  /** Booked days by the domains of each person (their SME domains, else deputy domains), largest first */
+  byDomain: { name: string; own: number; team: number }[];
+  /** Booked days per team we support, largest first */
+  byTeam: { team: string; days: number }[];
+  initiatives: InitiativeProgress[];
+}
+
+/** One summary of where the team's capacity goes. `domainsOf` gives a person's domains in topics.yml. */
+export function capacityOverview(
+  cfg: CapacityConfig,
+  scope: Increment | Scope,
+  all: PlanIssue[],
+  domainsOf: (u: string) => string[],
+): CapacityOverview {
+  const sc = asScope(scope);
+  const load = teamLoad(cfg, sc, all);
+  let free = 0;
+  let overBy = 0;
+  const dom = new Map<string, { name: string; own: number; team: number }>();
+  for (const p of load.people) {
+    free += Math.max(0, p.available - p.booked);
+    overBy += Math.max(0, p.booked - p.available);
+    const name = domainsOf(p.username).join(', ') || 'No domain';
+    const d = dom.get(name) ?? { name, own: 0, team: 0 };
+    d.own += p.own;
+    d.team += p.team;
+    dom.set(name, d);
+  }
+  const tracked = all.filter((i) => trackedAssignees(i, cfg).length);
+  const teams = daysByTeam(
+    cfg,
+    tracked.filter((i) => inScope(i, sc) && i.epic.team !== null),
+  ).map((t) => ({ team: t.team as string, days: t.days }));
+  const epics = new Map<string, InitiativeProgress>();
+  for (const i of all) {
+    if (i.epic.team !== null || !sc.incs.includes(i.epic.increment)) continue;
+    const e = epics.get(i.epic.webUrl) ?? { epic: i.epic, planned: 0, done: 0, pct: 0, people: [], unsized: 0 };
+    if (i.status !== 'dropped') {
+      e.planned += i.weight ?? 0;
+      if (i.status === 'done') e.done += i.weight ?? 0;
+      if (i.weight === undefined) e.unsized++;
+    }
+    for (const u of trackedAssignees(i, cfg)) if (!e.people.includes(u)) e.people.push(u);
+    epics.set(i.epic.webUrl, e);
+  }
+  const initiatives = [...epics.values()]
+    .map((e) => ({ ...e, planned: round1(e.planned), done: round1(e.done), pct: e.planned ? Math.round((e.done / e.planned) * 100) : 0 }))
+    .sort((a, b) => b.planned - a.planned || a.epic.title.localeCompare(b.epic.title));
+  return {
+    load,
+    free: round1(free),
+    overBy: round1(overBy),
+    teamPct: load.booked ? Math.round((load.team / load.booked) * 100) : 0,
+    byDomain: [...dom.values()]
+      .map((d) => ({ ...d, own: round1(d.own), team: round1(d.team) }))
+      .filter((d) => d.own + d.team > 0)
+      .sort((a, b) => b.own + b.team - (a.own + a.team) || a.name.localeCompare(b.name)),
+    byTeam: teams,
+    initiatives,
+  };
+}
+
+/** Planned against available for each increment, for "the year at a glance". */
+export function incrementBars(cfg: CapacityConfig, incs: Increment[], all: PlanIssue[]) {
+  return incs.map((inc) => {
+    const t = teamLoad(cfg, inc, all);
+    return { increment: inc, available: t.available, own: t.own, team: t.team, booked: t.booked, pct: t.pct };
+  });
+}
+
+/** Escapes text for a Markdown table cell. */
+const cell = (s: string) => s.replace(/\|/g, '\\|').replace(/\n/g, ' ');
+
+export const OVERVIEW_MARKER = '<!-- arch:capacity -->';
+
+/**
+ * The overview as Markdown, for Copy as Markdown and the wiki page. GitLab draws the Mermaid pie; `when` is the
+ * local date and time it was made.
+ */
+export function overviewMarkdown(
+  ov: CapacityOverview,
+  o: { label: string; bars: ReturnType<typeof incrementBars>; name: (u: string) => string; when: string; people: number },
+): string {
+  const t = ov.load;
+  const pct = (n: number) => (t.days ? Math.round((n / t.days) * 100) : 0);
+  const lines = [
+    OVERVIEW_MARKER,
+    `# Architecture team capacity: ${o.label}`,
+    '',
+    `*Made by Arch on ${o.when} from the teams' epics in GitLab. Days are man-days; ${Math.round(
+      (t.days ? t.reserveDays / t.days : 0) * 100,
+    )}% of everyone's time is kept back as a reserve for rounds, reviews, standards and meetings.*`,
+    '',
+    `- **${fmtDays(t.days)}** team capacity (${o.people} people)`,
+    `- **${fmtDays(t.booked)} of ${fmtDays(t.available)}** planned (${t.pct}% of what's left after the reserve)`,
+    `- **${ov.teamPct}%** of planned work goes to other teams' deliverables`,
+    `- **${t.over.length} ${t.over.length === 1 ? 'person' : 'people'}** over capacity${t.over.length ? `: ${t.over.map(o.name).join(', ')}` : ''}`,
+    '',
+    '## Where the capacity goes',
+    '',
+    '| | Days | Share |',
+    '|---|---:|---:|',
+    `| Our initiatives | ${fmtDays(t.own)} | ${pct(t.own)}% |`,
+    `| Other teams' deliverables | ${fmtDays(t.team)} | ${pct(t.team)}% |`,
+    `| Reserve | ${fmtDays(t.reserveDays)} | ${pct(t.reserveDays)}% |`,
+    `| Not yet planned | ${fmtDays(ov.free)} | ${pct(ov.free)}% |`,
+    ...(ov.overBy ? [`| Booked beyond capacity | ${fmtDays(ov.overBy)} | |`] : []),
+    '',
+    '```mermaid',
+    'pie showData',
+    `  "Our initiatives" : ${t.own}`,
+    `  "Other teams" : ${t.team}`,
+    `  "Reserve" : ${t.reserveDays}`,
+    `  "Not yet planned" : ${ov.free}`,
+    '```',
+  ];
+  if (ov.byDomain.length)
+    lines.push('', '## By domain', '', '| Domain | Our initiatives | Other teams | Total |', '|---|---:|---:|---:|',
+      ...ov.byDomain.map((d) => `| ${cell(d.name)} | ${fmtDays(d.own)} | ${fmtDays(d.team)} | ${fmtDays(d.own + d.team)} |`));
+  if (ov.byTeam.length)
+    lines.push('', `## Teams we support (${fmtDays(t.team)})`, '', '| Team | Days |', '|---|---:|', ...ov.byTeam.map((x) => `| ${cell(x.team)} | ${fmtDays(x.days)} |`));
+  if (ov.initiatives.length)
+    lines.push('', '## Our initiatives', '', '| Epic | Planned | Done | Health | People |', '|---|---:|---:|---|---|',
+      ...ov.initiatives.map(
+        (i) =>
+          `| [${cell(i.epic.title)}](${i.epic.webUrl}) | ${fmtDays(i.planned)}${i.unsized ? ` (+${i.unsized} without weight)` : ''} | ${i.pct}% | ${i.epic.health ? HEALTH_LABEL[i.epic.health] : ''} | ${cell(i.people.map(o.name).join(', '))} |`,
+      ));
+  lines.push('', '## Quarters at a glance', '', '| Increment | Available | Planned | Load |', '|---|---:|---:|---:|',
+    ...o.bars.map((b) => `| ${b.increment} | ${fmtDays(b.available)} | ${fmtDays(b.booked)} | ${b.pct}% |`));
+  lines.push('', '## Load per person', '', '| Person | Available | Our initiatives | Other teams | Load |', '|---|---:|---:|---:|---:|',
+    ...t.people.map((p) => `| ${cell(o.name(p.username))} | ${fmtDays(p.available)} | ${fmtDays(p.own)} | ${fmtDays(p.team)} | ${p.pct}% |`));
+  return lines.join('\n') + '\n';
+}
+
+/** Wiki page slug for a scope key: "capacity/27Q1", "capacity/26Q4-27Q1", "capacity/now". */
+export function overviewSlug(key: string): string {
+  return `capacity/${key.replace(/\+/g, '-')}`;
+}
+
 // ---------- GitLab GraphQL (work items API: epics and their child issues) ----------
 
 /**
@@ -427,6 +594,7 @@ fragment ArchEpic on WorkItem {
   webUrl
   widgets {
     ... on WorkItemWidgetLabels { labels { nodes { title } } }
+    ... on WorkItemWidgetHealthStatus { healthStatus }
     ... on WorkItemWidgetHierarchy {
       children(first: 100) {
         nodes {
@@ -460,6 +628,7 @@ export interface GqlWorkItem {
     labels?: { nodes: { title: string }[] };
     assignees?: { nodes: { username: string }[] };
     weight?: number | null;
+    healthStatus?: string | null;
     children?: { nodes: GqlWorkItem[] };
   }[];
 }
@@ -485,6 +654,8 @@ export function planIssuesFromEpics(epics: GqlWorkItem[], group: string, team: s
       increment: incrementFromLabels(epicLabels) ?? inc,
       team,
     };
+    const h = widget(e, 'healthStatus');
+    if (h === 'onTrack' || h === 'needsAttention' || h === 'atRisk') epic.health = h;
     for (const c of widget(e, 'children')?.nodes ?? []) {
       if (c.workItemType?.name === 'Epic') continue; // a sub-epic: its own issues count under it, if it has the label
       const labels = widget(c, 'labels')?.nodes.map((l) => l.title) ?? [];

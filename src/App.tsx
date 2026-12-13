@@ -20,7 +20,7 @@ import { SettingsView } from './components/SettingsView';
 import { DecisionsView, FocusView, DigestView, MeetingsView, MineView, WaitingView } from './components/Views';
 import { Standards } from './components/Standards';
 import { MatrixView, TopicsScreen, useHash } from './components/Topics';
-import { BoardView, LoadView } from './components/Planning';
+import { BoardView, LoadView, OverviewView } from './components/Planning';
 import { JUMP_KEYS, MeetingActions, Nav } from './components/Nav';
 import { KindTag } from './components/ui';
 import { ArchMark } from './components/ArchMark';
@@ -38,6 +38,7 @@ const TITLES: Record<View, string> = {
   topics: 'Domains',
   matrix: 'Team × domain',
   digest: 'Weekly digest',
+  overview: 'Capacity overview',
   load: 'Team load',
   board: 'Team board',
 };
@@ -491,6 +492,7 @@ export default function App() {
             {view === 'prepare' && <Prepare key={prepPreset.id} preset={prepPreset.preset} />}
             {view === 'topics' && <TopicsScreen />}
             {view === 'matrix' && <MatrixView />}
+            {view === 'overview' && <OverviewView />}
             {view === 'load' && <LoadView />}
             {view === 'board' && <BoardView />}
           </div>

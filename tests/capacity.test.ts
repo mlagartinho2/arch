@@ -5,7 +5,11 @@ import { DEMO_TOPICS_YML, createFakeGitLab, seedDb } from '../src/lib/demo';
 import { demoSettings } from '../src/lib/settings';
 import { parseTopicsYaml, topicsPeople } from '../src/lib/topics';
 import {
+  capacityOverview,
   daysByTeam,
+  incrementBars,
+  overviewMarkdown,
+  overviewSlug,
   epicsQuery,
   incrementDates,
   incrementFromLabels,
@@ -203,6 +207,7 @@ describe('reading the plan from GitLab (GraphQL)', () => {
           widgets: [
             {},
             { labels: { nodes: [{ title: 'Increment::27Q1' }] } },
+            { healthStatus: 'atRisk' },
             {
               children: {
                 nodes: [
@@ -227,8 +232,9 @@ describe('reading the plan from GitLab (GraphQL)', () => {
     );
     expect(out).toHaveLength(1);
     expect(out[0]).toMatchObject({ iid: 3, path: 'g/commons/p', open: false, status: 'done', assignees: ['a'], weight: undefined });
-    expect(out[0].epic).toMatchObject({ iid: 7, increment: '27Q1', team: 'Payments', group: 'g' });
+    expect(out[0].epic).toMatchObject({ iid: 7, increment: '27Q1', team: 'Payments', group: 'g', health: 'atRisk' });
     expect(epicsQuery(['27Q1', '27Q2'])).toContain('i1: workItems(types: [EPIC], labelName: ["Increment::27Q2"], first: 50)');
+    expect(epicsQuery(['27Q1'])).toContain('... on WorkItemWidgetHealthStatus { healthStatus }');
   });
 
   const setup = async (wrap?: (f: FetchFn) => FetchFn) => {
@@ -310,3 +316,56 @@ describe('reading the plan from GitLab (GraphQL)', () => {
     expect(cfg.teams[0].group).toBe('platform/crew-payments');
   });
 });
+
+describe('capacity overview (for management)', () => {
+  const setup = async () => {
+    const fake = createFakeGitLab(seedDb(today));
+    const svc = new Service(new GitLab('https://gitlab.demo.local', 't', fake.fetch), demoSettings);
+    await svc.init();
+    const plan = await svc.loadPlan(incrementWindow(today));
+    const cfg = svc.topics.capacity!;
+    const domainsOf = (u: string) => svc.topics.topics.filter((t) => t.sme === u).map((t) => t.name);
+    return { svc, plan, cfg, domainsOf };
+  };
+
+  it('says where the days go: ours, other teams, reserve, free, by domain and team, and our epics', async () => {
+    const { plan, cfg, domainsOf } = await setup();
+    const ov = capacityOverview(cfg, '26Q4', plan.issues, domainsOf);
+    const t = ov.load;
+    // Everything adds up: capacity plus the overload = ours + teams + reserve + free.
+    expect(round(t.own + t.team + t.reserveDays + ov.free)).toBe(round(t.days + ov.overBy));
+    expect(ov.overBy).toBeGreaterThan(0);
+    expect(ov.teamPct).toBe(Math.round((t.team / t.booked) * 100));
+    expect(round(ov.byTeam.reduce((n, x) => n + x.days, 0))).toBe(round(t.team));
+    expect(round(ov.byDomain.reduce((n, d) => n + d.own + d.team, 0))).toBe(round(t.booked));
+    expect(ov.byDomain.find((d) => d.name === 'Java')).toBeTruthy();
+    const kafka = ov.initiatives.find((i) => i.epic.title === 'Event-driven integration (Kafka)')!;
+    expect(kafka).toMatchObject({ planned: 24, done: 4, pct: 17 });
+    expect(kafka.epic.health).toBe('onTrack');
+    expect(ov.initiatives.every((i) => i.epic.team === null && i.epic.increment === '26Q4')).toBe(true);
+    const bars = incrementBars(cfg, ['26Q4', '27Q1'], plan.issues);
+    expect(bars[0]).toMatchObject({ increment: '26Q4', booked: t.booked, available: t.available });
+  });
+
+  it('writes Markdown for the wiki, and publishes it to the group wiki, replacing the page the second time', async () => {
+    const { svc, plan, cfg, domainsOf } = await setup();
+    const ov = capacityOverview(cfg, '26Q4', plan.issues, domainsOf);
+    const md = overviewMarkdown(ov, { label: '26Q4', bars: incrementBars(cfg, ['26Q4'], plan.issues), name: (u) => u.toUpperCase(), when: '2026-12-11 09:00', people: 8 });
+    expect(md.startsWith('<!-- arch:capacity -->')).toBe(true);
+    expect(md).toContain('# Architecture team capacity: 26Q4');
+    expect(md).toContain('```mermaid\npie showData');
+    expect(md).toContain('| [Event-driven integration (Kafka)](');
+    expect(md).toContain('| On track |');
+    expect(md).toContain('| LUKAS.BRUNNER | 42d |');
+    expect(overviewSlug('26Q4+27Q1')).toBe('capacity/26Q4-27Q1');
+
+    const url = await svc.publishOverview('26Q4', md);
+    expect(url).toBe('https://gitlab.demo.local/groups/architecture/-/wikis/capacity/26Q4');
+    await svc.publishOverview('26Q4', md + 'again');
+    const pages = await svc.gl.wikiPages({ kind: 'group', path: 'architecture' });
+    expect(pages.filter((p) => p.slug === 'capacity/26Q4')).toHaveLength(1);
+    expect(pages.find((p) => p.slug === 'capacity/26Q4')?.content).toMatch(/again$/);
+  });
+});
+
+const round = (n: number) => Math.round(n * 10) / 10;

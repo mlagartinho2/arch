@@ -187,7 +187,7 @@ Filter the grid, select components and **Start campaign**: each team gets an iss
 
 ## Capacity planning
 
-The **Planning** group shows how the architecture team's capacity is used, read from GitLab as your teams already plan: epics labelled `Increment::27Q1` (a calendar quarter) in each team's group and in your own group, the issues under them assigned to your people, their weight in man-days and their status (`status::In Progress`; closed with `status::Done` is done, closed without it is dropped). Arch only reads; it changes nothing in the teams' groups. Tell Arch who to track in `topics.yml`:
+The **Planning** group shows how the architecture team's capacity is used, read from GitLab as your teams already plan: epics labelled `Increment::27Q1` (a calendar quarter) in each team's group and in your own group, the issues under them assigned to your people, their weight in man-days and their status (`status::In Progress`; closed with `status::Done` is done, closed without it is dropped). Arch only reads the teams' groups and changes nothing there; the only thing it writes is the overview page in your own group's wiki, when you publish it. Tell Arch who to track in `topics.yml`:
 
 ```yaml
 capacity:
@@ -198,6 +198,7 @@ capacity:
     - { user: marco, days: 60, reserve: 40% }    # a reserve of their own
 ```
 
+- **Overview** (`g c`), for upper management: how many days the team has, how much is planned, where the capacity goes (your initiatives, other teams' deliverables, the reserve, not yet planned), by domain and by team supported, the quarters at a glance and your initiatives with their progress and health status. **Copy as Markdown**, or **Publish to wiki**: Arch writes the page `capacity/27Q1` (one per quarter or selection) to your group's wiki, so management reads it in GitLab without Arch or a token. Publishing again replaces the page; the wiki keeps the history.
 - **Team load** (`g l`): everyone's booked days against what is left after the reserve, split into your initiatives and other teams' deliverables, with who is over capacity and which issues have no weight. **Copy as Markdown** for a status report. Click a name for **one person**: every increment at a glance and their issues by team.
 - **Team board** (`g b`): your people's issues in Not started, In progress, Done and Dropped, in lanes by person, team or epic. Read-only: a card opens the issue in GitLab.
 - **Quarters:** click a quarter to see it; Ctrl-click (Cmd-click) or Shift-click adds or removes quarters, and their capacity adds up. **Now** shows this quarter plus everything already in progress in other quarters (work started early or running late), handy for the round with the team.
@@ -206,7 +207,7 @@ Needs GitLab Premium or Ultimate (epics) and reads them with GraphQL, one reques
 
 ## Views
 
-**+ Meeting notes** (`n`) and **Prepare** (`p`) sit at the top right of every screen, after ↻. The navigation on the left has groups you can fold (Arch remembers which): **Follow-up** (Focus, My actions, Waiting on others), **Meetings** (Meetings, Decision log, Weekly digest) and **Domains** (Portfolio with your domains, Team matrix, Standards) and, when topics.yml has a `capacity:` block, **Planning** (Team load, Team board). Your domains show how many items are overdue, Team matrix how many teams are late. Hover an entry to see its jump keys: `g f` Focus, `g m` My actions, `g w` Waiting, `g e` Meetings, `g d` Decision log, `g r` Weekly digest, `g o` Portfolio, `g x` Team matrix, `g s` Standards, `g l` Team load, `g b` Team board. Click your name at the bottom for **Settings** and the **Theme**: System (follows your computer), Light or Dark; Arch remembers the choice in this browser.
+**+ Meeting notes** (`n`) and **Prepare** (`p`) sit at the top right of every screen, after ↻. The navigation on the left has groups you can fold (Arch remembers which): **Follow-up** (Focus, My actions, Waiting on others), **Meetings** (Meetings, Decision log, Weekly digest) and **Domains** (Portfolio with your domains, Team matrix, Standards) and, when topics.yml has a `capacity:` block, **Planning** (Overview, Team load, Team board). Your domains show how many items are overdue, Team matrix how many teams are late. Hover an entry to see its jump keys: `g f` Focus, `g m` My actions, `g w` Waiting, `g e` Meetings, `g d` Decision log, `g r` Weekly digest, `g o` Portfolio, `g x` Team matrix, `g s` Standards, `g c` Capacity overview, `g l` Team load, `g b` Team board. Click your name at the bottom for **Settings** and the **Theme**: System (follows your computer), Light or Dark; Arch remembers the choice in this browser.
 
 Arch keeps itself up to date while its tab is visible: every 5 minutes it asks GitLab what changed (one small request) and updates the lists, so an action someone closed in GitLab leaves Waiting on its own. Coming back to the tab checks at once, and everything is reloaded every 30 minutes. "Updated 3 min ago" beside ↻ shows when; ↻ still reloads everything at once. Text you are typing is never touched. Settings ▸ **Refresh in the background**: every 5 min, every 15 min or off.
 
