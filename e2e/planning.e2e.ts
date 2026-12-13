@@ -17,6 +17,13 @@ test.describe('capacity planner', () => {
     await expect(page).toHaveURL(/#\/load\/27Q1$/);
     await expect(lukas).toContainText('43%');
 
+    await page.locator('#inc-picker [data-inc="26Q4"]').click({ modifiers: ['Control'] });
+    await expect(page).toHaveURL(/#\/load\/26Q4\+27Q1$/);
+    await expect(page.locator('#inc-picker button.on')).toHaveCount(2);
+    await expect(lukas).toContainText('84d'); // two quarters of capacity
+
+    await page.locator('#inc-picker [data-inc="27Q1"]').click();
+    await expect(page).toHaveURL(/#\/load\/27Q1$/);
     await lukas.locator('a.who').click();
     await expect(page).toHaveURL(/#\/load\/27Q1\/lukas\.brunner$/);
     await expect(page.locator('#person-load')).toContainText('60 days per increment · reserve 30% (team default)');
@@ -40,6 +47,10 @@ test.describe('capacity planner', () => {
     await expect(board.locator('.pb-lane')).toHaveCount(1);
     await expect(board.locator('.pb-cell[data-col="in-progress"] .pb-card')).toHaveText([/Consumer group guideline/, /Java 21 migration support/]);
     await expect(board.locator('.pb-card').first()).toHaveAttribute('target', '_blank');
+
+    await page.locator('#inc-picker [data-inc="now"]').click();
+    await expect(page).toHaveURL(/#\/board\/now$/);
+    await expect(board.locator('.pb-card .cap-tag.inc').first()).toBeVisible();
 
     await page.locator('[data-by="team"]').click();
     await expect(board.locator('.pb-lane')).toHaveCount(6);

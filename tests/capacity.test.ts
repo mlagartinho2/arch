@@ -10,16 +10,22 @@ import {
   incrementDates,
   incrementFromLabels,
   incrementOf,
+  inScope,
   incrementWindow,
   issueStatus,
   loadBand,
   loadMarkdown,
   normalizeGroupPath,
+  parseScope,
   parseShare,
   personLoad,
   planIssuesFromEpics,
+  scopeIncrements,
+  scopeKey,
+  scopeLabel,
   shiftIncrement,
   teamLoad,
+  toggleScope,
   type CapacityConfig,
   type PlanIssue,
 } from '../src/lib/capacity';
@@ -143,6 +149,46 @@ describe('status and load', () => {
     const md = loadMarkdown(t, (u) => u.toUpperCase());
     expect(md).toContain('48d of 62d booked (77%)');
     expect(md).toContain('| A | 42d | 10d | 34d | 44d | 105% | 1 |');
+  });
+
+  it('adds up several quarters, and Now takes in-progress work from other quarters', () => {
+    const two = personLoad(cfg, 'a', { incs: ['27Q1', '27Q2'] }, issues);
+    expect(two).toMatchObject({ days: 120, available: 84, booked: 143, increment: '27Q1 + 27Q2' });
+    const late = issue({ assignees: ['a'], weight: 7, epic: epic(null, '26Q4'), status: 'in-progress' });
+    const waiting = issue({ assignees: ['a'], weight: 3, epic: epic(null, '26Q4') });
+    const all = [...issues, late, waiting];
+    const now = personLoad(cfg, 'a', { incs: ['27Q1'], inProgress: true }, all);
+    expect(now.booked).toBe(51); // 44 + the 7 days in progress from 26Q4, not the 3 waiting
+    expect(now.days).toBe(60);
+    expect(inScope(late, { incs: ['27Q1'] })).toBe(false);
+    expect(teamLoad(cfg, { incs: ['27Q1'], inProgress: true }, all).booked).toBe(55);
+  });
+});
+
+describe('scope (which quarters a screen shows)', () => {
+  const t = '2026-11-26'; // 26Q4
+  it('reads and writes the route part', () => {
+    expect(parseScope(undefined, t)).toEqual({ incs: ['26Q4'] });
+    expect(parseScope('now', t)).toEqual({ incs: ['26Q4'], inProgress: true });
+    expect(parseScope('27Q1+26Q4+27Q1+junk', t)).toEqual({ incs: ['26Q4', '27Q1'] });
+    expect(parseScope('junk', t)).toEqual({ incs: ['26Q4'] });
+    expect(scopeKey({ incs: ['26Q4'], inProgress: true }, t)).toBe('now');
+    expect(scopeKey({ incs: ['26Q4', '27Q1'] }, t)).toBe('26Q4+27Q1');
+    expect(scopeLabel({ incs: ['26Q4', '27Q1'] }, t)).toBe('26Q4 + 27Q1');
+    expect(scopeLabel({ incs: ['26Q4'], inProgress: true }, t)).toMatch(/^Now/);
+  });
+  it('click picks one quarter, Ctrl/Shift-click adds or removes one', () => {
+    const s = { incs: ['26Q4'] };
+    expect(toggleScope(s, '27Q1', false)).toEqual({ incs: ['27Q1'] });
+    const two = toggleScope(s, '27Q1', true);
+    expect(two.incs).toEqual(['26Q4', '27Q1']);
+    expect(toggleScope(two, '26Q4', true).incs).toEqual(['27Q1']);
+    expect(toggleScope(s, '26Q4', true).incs).toEqual(['26Q4']); // one always stays
+  });
+  it('loads the whole window for Now, so in-progress work elsewhere is found', () => {
+    expect(scopeIncrements({ incs: ['26Q4', '27Q1'] }, t)).toEqual(['26Q4', '27Q1']);
+    const now = scopeIncrements({ incs: ['26Q4'], inProgress: true }, t);
+    expect(now).toEqual(expect.arrayContaining(['26Q3', '26Q4', '27Q1']));
   });
 });
 

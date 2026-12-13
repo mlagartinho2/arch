@@ -200,6 +200,7 @@ capacity:
 
 - **Team load** (`g l`): everyone's booked days against what is left after the reserve, split into your initiatives and other teams' deliverables, with who is over capacity and which issues have no weight. **Copy as Markdown** for a status report. Click a name for **one person**: every increment at a glance and their issues by team.
 - **Team board** (`g b`): your people's issues in Not started, In progress, Done and Dropped, in lanes by person, team or epic. Read-only: a card opens the issue in GitLab.
+- **Quarters:** click a quarter to see it; Ctrl-click (Cmd-click) or Shift-click adds or removes quarters, and their capacity adds up. **Now** shows this quarter plus everything already in progress in other quarters (work started early or running late), handy for the round with the team.
 
 Needs GitLab Premium or Ultimate (epics) and reads them with GraphQL, one request per group.
 

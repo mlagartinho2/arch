@@ -120,6 +120,55 @@ export function incrementFromLabels(labels: string[]): Increment | undefined {
   return undefined;
 }
 
+// ---------- scope: one or several increments, or "now" (v0.19.2) ----------
+
+/**
+ * What a screen shows: some increments, plus (`inProgress`) every issue in progress in other increments, e.g. work
+ * started early on next quarter's epic. "Now" is the current increment with `inProgress`.
+ */
+export interface Scope {
+  incs: Increment[];
+  inProgress?: boolean;
+}
+
+/** From the route: "now", "26Q4+27Q1" or "27Q1"; anything else is the current increment. */
+export function parseScope(part: string | undefined, today: string): Scope {
+  const cur = incrementOf(today);
+  if ((part ?? '').toLowerCase() === 'now') return { incs: [cur], inProgress: true };
+  const incs = [...new Set((part ?? '').toUpperCase().split('+').filter(isIncrement))].sort();
+  return { incs: incs.length ? incs : [cur] };
+}
+
+/** The route part for a scope: "now" when it is the current increment with work in progress, else "26Q4+27Q1". */
+export function scopeKey(s: Scope, today: string): string {
+  return s.inProgress && s.incs.length === 1 && s.incs[0] === incrementOf(today) ? 'now' : s.incs.join('+');
+}
+
+export function scopeLabel(s: Scope, today: string): string {
+  if (scopeKey(s, today) === 'now') return `Now (${s.incs[0]} and work in progress)`;
+  return s.incs.join(' + ') + (s.inProgress ? ' and work in progress' : '');
+}
+
+/** Click on an increment: only that one; with Ctrl, ⌘ or Shift: add it, or take it out (one always stays). */
+export function toggleScope(s: Scope, inc: Increment, add: boolean): Scope {
+  if (!add) return { incs: [inc] };
+  const has = s.incs.includes(inc);
+  const incs = has ? s.incs.filter((i) => i !== inc) : [...s.incs, inc].sort();
+  return { incs: incs.length ? incs : s.incs, inProgress: s.inProgress };
+}
+
+export function inScope(i: PlanIssue, s: Scope): boolean {
+  return s.incs.includes(i.epic.increment) || (!!s.inProgress && i.status === 'in-progress');
+}
+
+/** The increments to read for a scope: its own, and with `inProgress` the whole window around today. */
+export function scopeIncrements(s: Scope, today: string): Increment[] {
+  return [...new Set([...s.incs, ...(s.inProgress ? incrementWindow(today) : [])])].sort();
+}
+
+const asScope = (s: Increment | Scope): Scope => (typeof s === 'string' ? { incs: [s] } : s);
+const scopeName = (s: Scope) => s.incs.join(' + ') + (s.inProgress ? ' + in progress' : '');
+
 // ---------- topics.yml: the capacity block ----------
 
 /**
@@ -214,8 +263,9 @@ export function share(issue: PlanIssue, cfg: CapacityConfig): number {
 
 export interface PersonLoad {
   username: string;
-  increment: Increment;
-  /** Days in the increment before the reserve */
+  /** The increment, or the scope's name ("26Q4 + 27Q1", "26Q4 + in progress") */
+  increment: string;
+  /** Days in the scope's increments before the reserve (days per increment × increments) */
   days: number;
   /** The person's reserve share, 0 to 1 */
   reserve: number;
@@ -237,13 +287,14 @@ export interface PersonLoad {
 
 const round1 = (n: number) => Math.round(n * 10) / 10;
 
-export function personLoad(cfg: CapacityConfig, username: string, inc: Increment, all: PlanIssue[]): PersonLoad {
+export function personLoad(cfg: CapacityConfig, username: string, scope: Increment | Scope, all: PlanIssue[]): PersonLoad {
+  const sc = asScope(scope);
   const person = cfg.people.find((p) => p.username === username);
-  const days = person?.days ?? 0;
+  const days = (person?.days ?? 0) * sc.incs.length;
   const reserve = person?.reserve ?? cfg.reserve;
   const reserveDays = round1(days * reserve);
   const available = round1(days - reserveDays);
-  const issues = all.filter((i) => i.epic.increment === inc && i.assignees.includes(username));
+  const issues = all.filter((i) => inScope(i, sc) && i.assignees.includes(username));
   const byStatus: Record<PlanStatus, number> = { 'not-started': 0, 'in-progress': 0, done: 0, dropped: 0 };
   let own = 0;
   let team = 0;
@@ -260,7 +311,7 @@ export function personLoad(cfg: CapacityConfig, username: string, inc: Increment
   const booked = round1(own + team);
   return {
     username,
-    increment: inc,
+    increment: scopeName(sc),
     days,
     reserve,
     reserveDays,
@@ -276,7 +327,7 @@ export function personLoad(cfg: CapacityConfig, username: string, inc: Increment
 }
 
 export interface TeamLoad {
-  increment: Increment;
+  increment: string;
   people: PersonLoad[];
   days: number;
   reserveDays: number;
@@ -289,13 +340,14 @@ export interface TeamLoad {
   over: string[];
 }
 
-export function teamLoad(cfg: CapacityConfig, inc: Increment, all: PlanIssue[]): TeamLoad {
-  const people = cfg.people.map((p) => personLoad(cfg, p.username, inc, all));
+export function teamLoad(cfg: CapacityConfig, scope: Increment | Scope, all: PlanIssue[]): TeamLoad {
+  const sc = asScope(scope);
+  const people = cfg.people.map((p) => personLoad(cfg, p.username, sc, all));
   const sum = (f: (p: PersonLoad) => number) => round1(people.reduce((n, p) => n + f(p), 0));
   const available = sum((p) => p.available);
   const booked = sum((p) => p.booked);
   return {
-    increment: inc,
+    increment: scopeName(sc),
     people,
     days: sum((p) => p.days),
     reserveDays: sum((p) => p.reserveDays),

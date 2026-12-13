@@ -1056,3 +1056,5 @@ span.who { display: inline-flex; align-items: center; gap: 6px; }
 @media (max-width: 1100px) {
   .cap-cols, .person-cols { grid-template-columns: 1fr; }
 }
+.cap-tag.inc { background: color-mix(in srgb, #7c3aed 14%, transparent); color: #7c3aed; }
+.scope-picker { display: flex; align-items: center; gap: 8px; }
