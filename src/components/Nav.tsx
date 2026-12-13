@@ -53,6 +53,7 @@ export const NAV_GROUPS: { id: GroupId; label: string; entries: NavEntry[] }[] =
       { id: 'load', label: 'Team load', icon: '▮', key: 'l' },
       { id: 'board', label: 'Team board', icon: '☷', key: 'b' },
       { id: 'requests', label: 'Requests', icon: '⇲', key: 'q' },
+      { id: 'quarter', label: 'Quarter planning', icon: '◷', key: 'i' },
     ],
   },
 ];
@@ -98,7 +99,7 @@ export function Nav({ view, onSettings }: { view: View; onSettings: () => void }
   const alert = new Set<View>(['focus', 'matrix']);
 
   const shown = (e: NavEntry) =>
-    e.id === 'topics' ? hasDomains : e.id === 'matrix' ? hasDomains && cfg.teams.length > 0 : e.id === 'overview' || e.id === 'load' || e.id === 'board' || e.id === 'requests' ? !!cfg.capacity : true;
+    e.id === 'topics' ? hasDomains : e.id === 'matrix' ? hasDomains && cfg.teams.length > 0 : e.id === 'overview' || e.id === 'load' || e.id === 'board' || e.id === 'requests' || e.id === 'quarter' ? !!cfg.capacity : true;
   const isActive = (id: View) => (id === 'topics' ? view === 'topics' && hash.replace(/^#\/topics\/?/, '') === '' : view === id);
   const open_ = (id: View) => (id === 'standards' ? standards() : go(id));
   const toggle = (g: GroupId) => setFolded((f) => (f.includes(g) ? f.filter((x) => x !== g) : [...f, g]));

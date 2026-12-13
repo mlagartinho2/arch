@@ -44,6 +44,8 @@ export const STATUS_LABEL: Record<PlanStatus, string> = {
 };
 
 export interface PlanEpic {
+  /** Global id (gid://gitlab/WorkItem/…), for notes with quick actions (v0.23) */
+  gid?: string;
   iid: number;
   title: string;
   webUrl: string;
@@ -803,6 +805,7 @@ ${fields}
   }
 }
 fragment ArchEpic on WorkItem {
+  id
   iid
   title
   webUrl
@@ -832,6 +835,7 @@ fragment ArchEpic on WorkItem {
 
 /** The parts of a work item the query asks for. */
 export interface GqlWorkItem {
+  id?: string;
   iid: string;
   title: string;
   webUrl: string;
@@ -861,6 +865,7 @@ export function planIssuesFromEpics(epics: GqlWorkItem[], group: string, team: s
   for (const e of epics) {
     const epicLabels = widget(e, 'labels')?.nodes.map((l) => l.title) ?? [];
     const epic: PlanEpic = {
+      ...(e.id ? { gid: e.id } : {}),
       iid: Number(e.iid),
       title: e.title,
       webUrl: e.webUrl,

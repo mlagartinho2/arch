@@ -5,6 +5,7 @@ import type { Crew, Settings } from './settings';
 import { addToMeetingDescription, LABELS, LABEL_DEFS, labelDef, setMarker, toItem, type Item } from './model';
 import { addDays, pushedDue, todayIso } from './dates';
 import { StandardsService } from './standardsService';
+import { handoverNote, moveEpicNote, planPath, planYaml, type PlanSnapshot } from './quarter';
 import {
   checkLabel,
   formatExceptions,
@@ -30,8 +31,10 @@ import {
   type CapacityRequest,
   type GqlEpicPage,
   type Increment,
+  type PlanEpic,
   type PlanIssue,
   type RequestAnswer,
+  INCREMENT_LABEL,
 } from './capacity';
 import {
   EMPTY_TOPICS,
@@ -394,6 +397,95 @@ export class Service {
       if (i) i.labels = [...i.labels.filter((l) => !others.includes(l) && l !== REQUEST_LABELS[a]), REQUEST_LABELS[a]];
     }
     if (a === 'close' || a === 'declined') this.earlyIssues = this.earlyIssues.filter((x) => x.iid !== r.iid);
+  }
+
+  // ---------- Quarter Planning (v0.23) ----------
+
+  /**
+   * Moves one of our epics to another increment: a comment on the epic whose quick action sets `Increment::<to>`
+   * (GraphQL `createNote`; the scoped label replaces the old one), then reads the epic's labels back to be sure GitLab
+   * applied it (a quick action with a label that doesn't exist in the group is silently ignored).
+   */
+  async moveEpic(epic: PlanEpic, to: Increment, message: string): Promise<void> {
+    if (!epic.gid) throw new Error("GitLab didn't give this epic's id; reload (↻) and try again.");
+    type Res = { createNote: { errors: string[] } | null };
+    const { data, errors } = await this.gl.graphql<Res>(
+      `mutation ArchEpicNote($id: NoteableID!, $body: String!) {
+  createNote(input: { noteableId: $id, body: $body }) { errors note { id } }
+}`,
+      { id: epic.gid, body: moveEpicNote(to, message) },
+    );
+    const errs = [...(errors ?? []), ...(data.createNote?.errors ?? [])];
+    if (errs.length || !data.createNote) throw new Error(`GitLab didn't take the comment on "${epic.title}": ${errs.join('; ') || 'no answer'}`);
+    type Lab = { workItem: { widgets: { labels?: { nodes: { title: string }[] } }[] } | null };
+    const back = await this.gl.graphql<Lab>(
+      `query ArchWorkItemLabels($id: WorkItemID!) {
+  workItem(id: $id) { widgets { ... on WorkItemWidgetLabels { labels { nodes { title } } } } }
+}`,
+      { id: epic.gid },
+    );
+    const labels = back.data.workItem?.widgets.flatMap((w) => w.labels?.nodes.map((l) => l.title) ?? []) ?? [];
+    if (!labels.includes(`${INCREMENT_LABEL}${to}`))
+      throw new Error(`The comment is on the epic, but GitLab didn't set ${INCREMENT_LABEL}${to}: create that label in ${epic.group} (or a parent group) and move it again.`);
+    const from = epic.increment;
+    const moved: PlanIssue[] = [];
+    const old = this.planCache.get(from);
+    if (old) {
+      moved.push(...old.issues.filter((i) => i.epic.webUrl === epic.webUrl));
+      old.issues = old.issues.filter((i) => i.epic.webUrl !== epic.webUrl);
+    }
+    for (const i of moved) i.epic.increment = to;
+    epic.increment = to;
+    this.planCache.get(to)?.issues.push(...moved);
+  }
+
+  /** Hands an issue from some of our people to another: a comment with /assign and /unassign quick actions. */
+  async handOver(issue: PlanIssue, from: string[], to: string, message: string): Promise<void> {
+    await this.gl.addNote(issue.path, issue.iid, handoverNote(from, to, message));
+    for (const v of this.planCache.values())
+      for (const i of v.issues) if (i.key === issue.key) i.assignees = [...i.assignees.filter((u) => !from.includes(u) || u === to), ...(i.assignees.includes(to) ? [] : [to])];
+  }
+
+  /** Sets an issue's weight (man-days). */
+  async setWeight(issue: PlanIssue, weight: number): Promise<void> {
+    await this.gl.updateIssue(issue.path, issue.iid, { weight });
+    for (const v of this.planCache.values()) for (const i of v.issues) if (i.key === issue.key) i.weight = weight;
+  }
+
+  /**
+   * Commits the agreed plan of `inc` to `plans/<year>.yml` in the follow-ups project through a merge request (branch
+   * `arch/plan-<inc>`). While that merge request is open, committing again updates it. Returns its URL.
+   */
+  async commitPlan(inc: Increment, snap: PlanSnapshot): Promise<string> {
+    const pid = this.project.id;
+    const path = planPath(inc);
+    const branch = `arch/plan-${inc}`;
+    const open = (await this.gl.mergeRequests(pid)).find((m) => m.source_branch === branch);
+    const read = async (ref: string) => {
+      try {
+        return await this.gl.rawFile(pid, path, ref);
+      } catch (e) {
+        if (e instanceof GitLabError && e.status === 404) return null;
+        throw e;
+      }
+    };
+    const existing = await read(open ? branch : this.project.default_branch);
+    const content = planYaml(existing, inc, snap);
+    await this.gl.commit(pid, {
+      branch,
+      ...(open ? {} : { start_branch: this.project.default_branch }),
+      commit_message: `Quarter plan ${inc} (Arch)`,
+      actions: [{ action: existing === null ? 'create' : 'update', file_path: path, content }],
+    });
+    if (open) return open.web_url;
+    const mr = await this.gl.createMergeRequest(pid, {
+      source_branch: branch,
+      target_branch: this.project.default_branch,
+      title: `Quarter plan ${inc}`,
+      description: `What the architecture team agreed for ${inc} at Quarter Planning: ${snap.planned} of ${snap.available} days planned. Written by Arch to ${path}.`,
+      remove_source_branch: true,
+    });
+    return mr.web_url;
   }
 
   /** Explains a group GraphQL didn't return: not signed in, no such path, or found by REST but not by GraphQL. */
