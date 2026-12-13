@@ -8,17 +8,23 @@ import {
   incrementDates,
   incrementOf,
   incrementWindow,
-  isIncrement,
+  inScope,
   loadBand,
   loadMarkdown,
+  parseScope,
   personLoad,
+  scopeIncrements,
+  scopeKey,
+  scopeLabel,
   share,
   teamLoad,
+  toggleScope,
   type CapacityConfig,
   type Increment,
   type PersonLoad,
   type PlanIssue,
   type PlanStatus,
+  type Scope,
 } from '../lib/capacity';
 import type { GlUser } from '../lib/gitlab';
 import type { PlanLoad } from '../lib/service';
@@ -100,17 +106,41 @@ function NoCapacity() {
   );
 }
 
-function IncrementPicker({ incs, value, onPick }: { incs: Increment[]; value: Increment; onPick: (i: Increment) => void }) {
+/**
+ * Increments to show: a click picks one, Ctrl/⌘/Shift-click adds or removes one, **Now** is the current increment
+ * plus everything in progress in other increments (work started early, or carried over). `base` is the route.
+ */
+function ScopePicker({ scope, base, user }: { scope: Scope; base: 'load' | 'board'; user?: string }) {
   const { today } = useApp();
   const cur = incrementOf(today);
+  const win = incrementWindow(today);
+  const incs = [...new Set([...win, ...scope.incs])].sort();
+  const isNow = scopeKey(scope, today) === 'now';
+  const go = (s: Scope) => (location.hash = `#/${base}/${scopeKey(s, today)}${user ? `/${encodeURIComponent(user)}` : ''}`);
   return (
-    <div className="seg" role="group" aria-label="Increment" id="inc-picker">
-      {incs.map((i) => (
-        <button key={i} type="button" className={i === value ? 'on' : ''} aria-pressed={i === value} data-inc={i} onClick={() => onPick(i)} title={i === cur ? 'Current increment' : undefined}>
-          {i}
-          {i === cur ? ' •' : ''}
+    <div className="scope-picker">
+      <div className="seg" role="group" aria-label="Increments" id="inc-picker" title="Click for one quarter; Ctrl-click or Shift-click to add or remove quarters">
+        <button type="button" className={isNow ? 'on' : ''} aria-pressed={isNow} data-inc="now" onClick={() => go({ incs: [cur], inProgress: true })} title="This quarter and everything in progress in other quarters">
+          Now
         </button>
-      ))}
+        {incs.map((i) => {
+          const on = !isNow && scope.incs.includes(i);
+          return (
+            <button
+              key={i}
+              type="button"
+              className={on ? 'on' : ''}
+              aria-pressed={on}
+              data-inc={i}
+              onClick={(e) => go(toggleScope(isNow ? { incs: [cur] } : scope, i, e.ctrlKey || e.metaKey || e.shiftKey))}
+              title={i === cur ? 'Current quarter' : undefined}
+            >
+              {i}
+              {i === cur ? ' •' : ''}
+            </button>
+          );
+        })}
+      </div>
     </div>
   );
 }
@@ -163,24 +193,24 @@ export function LoadView() {
   const { svc, today } = useApp();
   const hash = useHash();
   const cfg = svc.topics.capacity;
-  const [incPart, user] = routeParts(hash, 'load');
-  const inc = incPart && isIncrement(incPart) ? incPart : incrementOf(today);
+  const [part, user] = routeParts(hash, 'load');
+  const scope = parseScope(part, today);
   if (!cfg) return <NoCapacity />;
-  if (user) return <PersonView cfg={cfg} username={user} inc={inc} />;
-  return <TeamLoadView cfg={cfg} inc={inc} />;
+  if (user) return <PersonView cfg={cfg} username={user} scope={scope} />;
+  return <TeamLoadView cfg={cfg} scope={scope} />;
 }
 
-function TeamLoadView({ cfg, inc }: { cfg: CapacityConfig; inc: Increment }) {
+function TeamLoadView({ cfg, scope }: { cfg: CapacityConfig; scope: Scope }) {
   const { today, toast } = useApp();
   const person = usePerson();
   const roles = useRoles();
-  const incs = incrementWindow(today);
-  const plan = usePlan([inc]);
-  const t = useMemo(() => (plan.load ? teamLoad(cfg, inc, plan.load.issues) : null), [cfg, inc, plan.load]);
-  const pick = (i: Increment) => (location.hash = `#/load/${i}`);
+  const key = scopeKey(scope, today);
+  const label = scopeLabel(scope, today);
+  const plan = usePlan(scopeIncrements(scope, today));
+  const t = useMemo(() => (plan.load ? teamLoad(cfg, scope, plan.load.issues) : null), [cfg, key, plan.load]);
   const scale = t ? Math.max(...t.people.map((p) => Math.max(p.days, p.booked + p.reserveDays)), 1) : 1;
   const tracked = (i: PlanIssue) => i.status !== 'dropped' && i.assignees.some((a) => cfg.people.some((p) => p.username === a));
-  const inInc = plan.load ? plan.load.issues.filter((i) => i.epic.increment === inc && tracked(i)) : [];
+  const inInc = plan.load ? plan.load.issues.filter((i) => inScope(i, scope) && tracked(i)) : [];
   const teams = daysByTeam(cfg, inInc).filter((x) => x.team !== null);
   const epics = [...new Map(inInc.filter((i) => i.epic.team === null).map((i) => [i.epic.webUrl, i.epic])).values()].map((e) => {
     const its = inInc.filter((i) => i.epic.webUrl === e.webUrl);
@@ -198,16 +228,16 @@ function TeamLoadView({ cfg, inc }: { cfg: CapacityConfig; inc: Increment }) {
     <div id="team-load">
       <div className="topics-head">
         <span className="muted">
-          Architecture team · {cfg.people.length} people · increment {incTitle(inc)}
+          Architecture team · {cfg.people.length} people · {scope.incs.length === 1 && !scope.inProgress ? incTitle(scope.incs[0]) : label}
         </span>
-        <IncrementPicker incs={incs.includes(inc) ? incs : [...incs, inc]} value={inc} onPick={pick} />
+        <ScopePicker scope={scope} base="load" />
         <button type="button" className="ghost sm" onClick={copy} disabled={!t}>
           Copy as Markdown
         </button>
       </div>
       <Problems plan={plan} />
       {!t ? (
-        !plan.error && <div className="loading-inline"><span className="spinner" /> Reading the epics of {inc}…</div>
+        !plan.error && <div className="loading-inline"><span className="spinner" /> Reading the epics of {label}…</div>
       ) : (
         <>
           <div className="stats" style={{ gridTemplateColumns: 'repeat(4, 1fr)' }}>
@@ -215,7 +245,7 @@ function TeamLoadView({ cfg, inc }: { cfg: CapacityConfig; inc: Increment }) {
               <b>
                 {t.pct}% <small>{fmtDays(t.booked)} of {fmtDays(t.available)}</small>
               </b>
-              <span>booked in {inc}, after a reserve of {fmtDays(t.reserveDays)}</span>
+              <span>booked in {label}, after a reserve of {fmtDays(t.reserveDays)}</span>
             </div>
             <div className={`stat ${t.over.length ? 'stat-alert' : ''}`} id="stat-over">
               <b>
@@ -250,7 +280,7 @@ function TeamLoadView({ cfg, inc }: { cfg: CapacityConfig; inc: Increment }) {
               {t.people.map((p) => (
                 <tr key={p.username} data-person={p.username}>
                   <td>
-                    <a className="who" href={`#/load/${inc}/${encodeURIComponent(p.username)}`}>
+                    <a className="who" href={`#/load/${key}/${encodeURIComponent(p.username)}`}>
                       <Avatar user={person(p.username)} size={20} />
                       <span>{person(p.username).name}</span>
                     </a>
@@ -277,7 +307,7 @@ function TeamLoadView({ cfg, inc }: { cfg: CapacityConfig; inc: Increment }) {
               {teams.length ? (
                 teams.map((x) => <HBar key={x.team} label={x.team!} days={x.days} max={maxTeam} kind="team" />)
               ) : (
-                <span className="muted small">Nothing booked on other teams' epics in {inc}.</span>
+                <span className="muted small">Nothing booked on other teams' epics in {label}.</span>
               )}
             </div>
             <div className="tcard">
@@ -298,13 +328,14 @@ function TeamLoadView({ cfg, inc }: { cfg: CapacityConfig; inc: Increment }) {
                   />
                 ))
               ) : (
-                <span className="muted small">No epics with Increment::{inc} in {cfg.group ?? 'your group'}.</span>
+                <span className="muted small">No work on our own epics in {label}.</span>
               )}
             </div>
           </div>
           <p className="muted small">
-            Read from epics labelled <code>Increment::{inc}</code> in {cfg.group ?? 'your group'} and each team's group, and their issues assigned to the
-            people in topics.yml. Weight = man-days; an issue shared by two of you counts half for each.
+            Read from epics labelled <code>Increment::YYQn</code> in {cfg.group ?? 'your group'} and each team's group, and their issues assigned to the
+            people in topics.yml. Weight = man-days; an issue shared by two of you counts half for each. With several quarters, capacity is added up;
+            with <b>Now</b>, work in progress from other quarters counts too. Ctrl-click or Shift-click a quarter to add it.
           </p>
         </>
       )}
@@ -350,16 +381,21 @@ function HBar({ label, sub, days, max, kind }: { label: React.ReactNode; sub?: s
 
 // ---------- one person ----------
 
-function PersonView({ cfg, username, inc }: { cfg: CapacityConfig; username: string; inc: Increment }) {
+function PersonView({ cfg, username, scope }: { cfg: CapacityConfig; username: string; scope: Scope }) {
   const { today } = useApp();
   const person = usePerson();
   const roles = useRoles();
-  const win = incrementWindow(today);
-  const incs = win.includes(inc) ? win : [...win, inc];
+  const key = scopeKey(scope, today);
+  const incs = [...new Set([...incrementWindow(today), ...scope.incs])].sort();
   const plan = usePlan(incs);
   const tracked = cfg.people.find((p) => p.username === username);
   const loads = useMemo(() => (plan.load ? incs.map((i) => personLoad(cfg, username, i, plan.load!.issues)) : []), [cfg, username, plan.load, incs.join()]);
-  const sel = loads.find((l) => l.increment === inc);
+  const sel = useMemo(() => (plan.load ? personLoad(cfg, username, scope, plan.load.issues) : undefined), [cfg, username, plan.load, key]);
+  const pickCard = (e: React.MouseEvent, inc: Increment) => {
+    e.preventDefault();
+    const base = key === 'now' ? { incs: [incrementOf(today)] } : scope;
+    location.hash = `#/load/${scopeKey(toggleScope(base, inc, e.ctrlKey || e.metaKey || e.shiftKey), today)}/${encodeURIComponent(username)}`;
+  };
   const scale = Math.max(...loads.map((l) => Math.max(l.days, l.booked + l.reserveDays)), 1);
   const u = person(username);
   const groups = sel ? daysByTeam(cfg, sel.issues) : [];
@@ -367,7 +403,7 @@ function PersonView({ cfg, username, inc }: { cfg: CapacityConfig; username: str
   return (
     <div id="person-load" data-person={username}>
       <div className="crumbs">
-        <a href={`#/load/${inc}`}>Team load</a> › {u.name}
+        <a href={`#/load/${key}`}>Team load</a> › {u.name}
       </div>
       <div className="person-head">
         <Avatar user={u} size={36} />
@@ -381,6 +417,10 @@ function PersonView({ cfg, username, inc }: { cfg: CapacityConfig; username: str
           </div>
         </div>
       </div>
+      <div className="topics-head">
+        <span className="muted">{scopeLabel(scope, today)}</span>
+        <ScopePicker scope={scope} base="load" user={username} />
+      </div>
       <Problems plan={plan} />
       {!plan.load ? (
         !plan.error && <div className="loading-inline"><span className="spinner" /> Reading the epics…</div>
@@ -388,7 +428,14 @@ function PersonView({ cfg, username, inc }: { cfg: CapacityConfig; username: str
         <>
           <div className="inc-strip">
             {loads.map((l) => (
-              <a key={l.increment} className={`inc-card ${l.increment === inc ? 'sel' : ''}`} href={`#/load/${l.increment}/${encodeURIComponent(username)}`} data-inc={l.increment}>
+              <a
+                key={l.increment}
+                className={`inc-card ${scope.incs.includes(l.increment) && key !== 'now' ? 'sel' : ''}`}
+                href={`#/load/${l.increment}/${encodeURIComponent(username)}`}
+                onClick={(e) => pickCard(e, l.increment)}
+                title="Click for this quarter; Ctrl-click or Shift-click to add it"
+                data-inc={l.increment}
+              >
                 <div className="inc-card-h">
                   <b>{l.increment}</b>
                   <Pct pct={l.pct} />
@@ -405,13 +452,13 @@ function PersonView({ cfg, username, inc }: { cfg: CapacityConfig; username: str
               <div className="tcard">
                 <div className="person-inc-h">
                   <b>
-                    {sel.increment} · {fmtDays(sel.booked)} of {fmtDays(sel.available)}
+                    {scopeLabel(scope, today)} · {fmtDays(sel.booked)} of {fmtDays(sel.available)}
                   </b>
                   <span className={`pct ${loadBand(sel.pct)}`}>
                     {sel.pct}%{sel.booked > sel.available ? ` · ${fmtDays(sel.booked - sel.available)} over` : ''}
                   </span>
                 </div>
-                {!groups.length && <span className="muted small">No issues in {sel.increment}.</span>}
+                {!groups.length && <span className="muted small">No issues in {scopeLabel(scope, today)}.</span>}
                 {groups.map((g) => (
                   <div className="plan-group" key={g.team ?? '(ours)'}>
                     <h4>
@@ -482,17 +529,18 @@ export function BoardView() {
   const { svc, today } = useApp();
   const hash = useHash();
   const cfg = svc.topics.capacity;
-  const [incPart] = routeParts(hash, 'board');
-  const inc = incPart && isIncrement(incPart) ? incPart : incrementOf(today);
+  const [part] = routeParts(hash, 'board');
   if (!cfg) return <NoCapacity />;
-  return <Board cfg={cfg} inc={inc} />;
+  return <Board cfg={cfg} scope={parseScope(part, today)} />;
 }
 
-function Board({ cfg, inc }: { cfg: CapacityConfig; inc: Increment }) {
+function Board({ cfg, scope }: { cfg: CapacityConfig; scope: Scope }) {
   const { today } = useApp();
   const person = usePerson();
-  const incs = incrementWindow(today);
-  const plan = usePlan([inc]);
+  const key = scopeKey(scope, today);
+  const label = scopeLabel(scope, today);
+  const several = scope.incs.length > 1 || !!scope.inProgress;
+  const plan = usePlan(scopeIncrements(scope, today));
   const [by, setBy] = useState<GroupBy>('person');
   const [who, setWho] = useState('');
   const [team, setTeam] = useState('');
@@ -500,13 +548,13 @@ function Board({ cfg, inc }: { cfg: CapacityConfig; inc: Increment }) {
   const people = cfg.people.map((p) => p.username);
   const issues = (plan.load?.issues ?? []).filter(
     (i) =>
-      i.epic.increment === inc &&
+      inScope(i, scope) &&
       i.assignees.some((a) => people.includes(a)) &&
       (!who || i.assignees.includes(who)) &&
       (!team || (team === '(ours)' ? i.epic.team === null : i.epic.team === team)) &&
       (dropped || i.status !== 'dropped'),
   );
-  const teams = [...new Set((plan.load?.issues ?? []).filter((i) => i.epic.increment === inc).map((i) => i.epic.team))];
+  const teams = [...new Set((plan.load?.issues ?? []).filter((i) => inScope(i, scope)).map((i) => i.epic.team))];
   const cols: PlanStatus[] = dropped ? STATUSES : STATUSES.filter((s) => s !== 'dropped');
 
   // Lanes: by person (an issue shared by two of you shows in both lanes), by team, or by epic.
@@ -514,13 +562,13 @@ function Board({ cfg, inc }: { cfg: CapacityConfig; inc: Increment }) {
   if (by === 'person') {
     for (const u of who ? [who] : people) {
       const its = issues.filter((i) => i.assignees.includes(u));
-      const pl = plan.load ? personLoad(cfg, u, inc, plan.load.issues) : null;
+      const pl = plan.load ? personLoad(cfg, u, scope, plan.load.issues) : null;
       if (!its.length && who !== u) continue;
       lanes.push({
         key: u,
         head: (
           <>
-            <a className="who" href={`#/load/${inc}/${encodeURIComponent(u)}`}>
+            <a className="who" href={`#/load/${key}/${encodeURIComponent(u)}`}>
               <Avatar user={person(u)} size={20} />
               <span>{person(u).name}</span>
             </a>
@@ -563,9 +611,9 @@ function Board({ cfg, inc }: { cfg: CapacityConfig; inc: Increment }) {
     <div id="team-board">
       <div className="topics-head">
         <span className="muted" title="Read-only: a card opens the issue in GitLab">
-          {incTitle(inc)} · {issues.length} issues
+          {several ? label : incTitle(scope.incs[0])} · {issues.length} issues
         </span>
-        <IncrementPicker incs={incs.includes(inc) ? incs : [...incs, inc]} value={inc} onPick={(i) => (location.hash = `#/board/${i}`)} />
+        <ScopePicker scope={scope} base="board" />
         <div className="seg" role="group" aria-label="Lanes">
           {(['person', 'team', 'epic'] as GroupBy[]).map((g) => (
             <button key={g} type="button" className={by === g ? 'on' : ''} aria-pressed={by === g} data-by={g} onClick={() => setBy(g)}>
@@ -595,9 +643,9 @@ function Board({ cfg, inc }: { cfg: CapacityConfig; inc: Increment }) {
       </div>
       <Problems plan={plan} />
       {!plan.load ? (
-        !plan.error && <div className="loading-inline"><span className="spinner" /> Reading the epics of {inc}…</div>
+        !plan.error && <div className="loading-inline"><span className="spinner" /> Reading the epics of {label}…</div>
       ) : !lanes.length ? (
-        <Empty>No issues of your people in {inc}{who || team ? ' with these filters' : ''}.</Empty>
+        <Empty>No issues of your people in {label}{who || team ? ' with these filters' : ''}.</Empty>
       ) : (
         <div className="plan-board" style={{ gridTemplateColumns: `180px repeat(${cols.length - (dropped ? 1 : 0)}, 1fr)${dropped ? ' 190px' : ''}` }}>
           <div className="pb-h">{by === 'person' ? 'Person' : by === 'team' ? 'Team' : 'Epic'}</div>
@@ -610,7 +658,7 @@ function Board({ cfg, inc }: { cfg: CapacityConfig; inc: Increment }) {
             </div>
           ))}
           {lanes.map((l) => (
-            <BoardLane key={l.key} lane={l} cols={cols} by={by} />
+            <BoardLane key={l.key} lane={l} cols={cols} by={by} showInc={several} />
           ))}
         </div>
       )}
@@ -618,7 +666,7 @@ function Board({ cfg, inc }: { cfg: CapacityConfig; inc: Increment }) {
   );
 }
 
-function BoardLane({ lane, cols, by }: { lane: { key: string; head: React.ReactNode; issues: PlanIssue[] }; cols: PlanStatus[]; by: GroupBy }) {
+function BoardLane({ lane, cols, by, showInc }: { lane: { key: string; head: React.ReactNode; issues: PlanIssue[] }; cols: PlanStatus[]; by: GroupBy; showInc: boolean }) {
   const person = usePerson();
   return (
     <>
@@ -634,6 +682,7 @@ function BoardLane({ lane, cols, by }: { lane: { key: string; head: React.ReactN
                 <a key={i.key} className={`pb-card st-${i.status}`} href={i.webUrl} target="_blank" rel="noreferrer" title={`epic “${i.epic.title}” · ${i.path}#${i.iid}`}>
                   <span className="t">{i.title}</span>
                   <span className="m">
+                    {showInc && <span className="cap-tag inc">{i.epic.increment}</span>}
                     {by !== 'team' && <TeamTag team={i.epic.team} />}
                     {by !== 'person' && i.assignees.map((a) => <Avatar key={a} user={person(a)} size={16} />)}
                     <span className="w">
