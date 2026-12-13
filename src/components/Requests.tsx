@@ -336,7 +336,25 @@ function RequestRow({
 }
 
 /** The answer's message, in the compact editor (it goes to GitLab as a comment). A decline needs a reason. */
-function AnswerBox({ title, a, start, hint, onSend }: { title: string; a: RequestAnswer | 'close'; start: string; hint: string; onSend: (message: string) => void }) {
+export function AnswerBox({
+  title,
+  a,
+  start,
+  hint,
+  onSend,
+  verb: verbIn,
+  children,
+}: {
+  title: string;
+  a: RequestAnswer | 'close' | 'other';
+  start: string;
+  hint: string;
+  onSend: (message: string) => void;
+  /** Button and heading text when `a` is 'other' */
+  verb?: string;
+  /** Shown above the message (e.g. a choice) */
+  children?: React.ReactNode;
+}) {
   const [text, setText] = useState(start);
   const editor = useRef<EditorHandle>(null);
   const unknown = useUnknownUsers(mentionsIn(text));
@@ -349,12 +367,13 @@ function AnswerBox({ title, a, start, hint, onSend }: { title: string; a: Reques
   }, []);
   const latest = useRef(() => {});
   latest.current = () => ok && onSend(text);
-  const verb = a === 'accepted' ? 'Accept' : a === 'planning' ? 'Keep for Quarter Planning' : a === 'close' ? 'Close' : 'Decline';
+  const verb = verbIn ?? (a === 'accepted' ? 'Accept' : a === 'planning' ? 'Keep for Quarter Planning' : a === 'close' ? 'Close' : 'Decline');
   return (
     <div className="nudge-box" id="answer-box" data-answer={a}>
       <b style={{ fontSize: 13 }}>
         {verb}: {title}
       </b>
+      {children}
       <div className="ed-card composer">
         <FormatTools editor={editor} compact />
         <MarkdownEditor

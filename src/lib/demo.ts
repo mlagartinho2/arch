@@ -736,6 +736,23 @@ export function createFakeGitLab(initial?: Db, persist = false) {
 
   /** Answers the capacity planner's query (ArchIncrementEpics), the only GraphQL the app sends. */
   const graphql = (query: string, vars: Record<string, unknown>) => {
+    // Quarter Planning (v0.23): a note with quick actions on an epic, and reading an epic's labels back.
+    const epicByGid = (gid: unknown) => (db.epics ?? []).find((e) => `gid://gitlab/WorkItem/${1000 + e.iid}` === gid);
+    if (/mutation ArchEpicNote/.test(query)) {
+      const e = epicByGid(vars.id);
+      if (!e) return { data: { createNote: null }, errors: [{ message: "The resource that you are attempting to access does not exist or you don't have permission to perform this action" }] };
+      for (const m of String(vars.body).matchAll(/^\/label ~"([^"]+)"\s*$/gm)) {
+        const l = m[1];
+        const scope = l.includes('::') ? l.slice(0, l.lastIndexOf('::') + 2) : null;
+        e.labels = [...e.labels.filter((x) => !scope || !x.startsWith(scope)), l];
+      }
+      save();
+      return { data: { createNote: { errors: [], note: { id: `gid://gitlab/Note/${++db.seq}` } } } };
+    }
+    if (/query ArchWorkItemLabels/.test(query)) {
+      const e = epicByGid(vars.id);
+      return { data: { workItem: e ? { widgets: [{ labels: { nodes: e.labels.map((title) => ({ title })) } }] } : null } };
+    }
     const group = String(vars.group ?? '');
     const known = db.groups.some((g) => g.full_path === group) || (db.epics ?? []).some((e) => e.group === group);
     if (!known) return { data: { currentUser: { username: me.username }, group: null } };
@@ -748,6 +765,7 @@ export function createFakeGitLab(initial?: Db, persist = false) {
       out[m[1]] = {
         pageInfo: { hasNextPage: after + first < all.length, endCursor: String(after + first) },
         nodes: slice.map((e) => ({
+          id: `gid://gitlab/WorkItem/${1000 + e.iid}`,
           iid: String(e.iid),
           title: e.title,
           webUrl: `${BASE}/groups/${e.group}/-/epics/${e.iid}`,
@@ -853,6 +871,7 @@ export function createFakeGitLab(initial?: Db, persist = false) {
           const add = String(body.add_labels ?? '').split(',').filter(Boolean);
           const rm = String(body.remove_labels ?? '').split(',').filter(Boolean);
           // Scoped labels: adding scope::value replaces the issue's other label of that scope.
+          if (body.weight !== undefined) wi.weight = body.weight === null ? null : Number(body.weight);
           const scopes = add.filter((l) => l.includes('::')).map((l) => l.slice(0, l.lastIndexOf('::') + 2));
           wi.labels = wi.labels.filter((l) => !rm.includes(l) && !scopes.some((sc) => l.startsWith(sc)));
           for (const l of add) if (!wi.labels.includes(l)) wi.labels.push(l);
@@ -864,7 +883,9 @@ export function createFakeGitLab(initial?: Db, persist = false) {
           const text: string[] = [];
           for (const line of String(body.body).split('\n')) {
             const un = line.match(/^\/unassign\s+@(\S+)\s*$/);
+            const as = line.match(/^\/assign\s+@(\S+)\s*$/);
             if (un) wi.assignees = wi.assignees.filter((u) => u !== un[1]);
+            else if (as) wi.assignees = wi.assignees.includes(as[1]) ? wi.assignees : [...wi.assignees, as[1]];
             else text.push(line);
           }
           (wi.notes ??= []).push(text.join('\n').trim());

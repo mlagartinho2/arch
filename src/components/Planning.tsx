@@ -39,7 +39,7 @@ import { Avatar, Empty } from './ui';
 // ---------- data ----------
 
 /** The plan for some increments; read again when the app reloads (↻ or the periodic full reload). */
-export function usePlan(incs: Increment[]) {
+export function usePlan(incs: Increment[], bump = 0) {
   const { svc, planEpoch } = useApp();
   const key = incs.join(',');
   const [state, setState] = useState<{ key: string; load?: PlanLoad; error?: string }>({ key: '' });
@@ -53,7 +53,7 @@ export function usePlan(incs: Increment[]) {
     return () => {
       live = false;
     };
-  }, [svc, key, planEpoch]);
+  }, [svc, key, planEpoch, bump]);
   return state.key === key ? state : { key };
 }
 

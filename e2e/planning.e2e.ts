@@ -138,4 +138,41 @@ test.describe('capacity planner', () => {
     await page.locator('#answer-send').click();
     await expect(llm).toHaveCount(0);
   });
+
+  test('quarter planning: the next quarter per person; move our epic, set a weight, hand over, commit', async ({ page }) => {
+    await page.locator('[data-nav="quarter"]').click();
+    await expect(page).toHaveURL(/#\/quarter$/);
+    await expect(page.locator('#qp-inc button.on')).toHaveText('27Q1');
+    await page.locator('.qp-person[data-person="lukas.brunner"]').click();
+    await expect(page).toHaveURL(/#\/quarter\/27Q1\/lukas\.brunner$/);
+    const lukas = page.locator('.qp-person[data-person="lukas.brunner"] .pct');
+    const detail = page.locator('#qp-person');
+    await expect(detail.locator('.qp-row[data-issue="Consumer group guideline"] .cap-tag.carry')).toBeVisible();
+    await expect(detail.locator('.qp-row[data-issue="Data contracts standard"] .cap-tag.req')).toBeVisible();
+    const before = await lukas.textContent();
+    await page.locator('#qp-carry input').uncheck();
+    await expect(lukas).toHaveText('43%'); // 18 of 42 days without carry-over
+    await page.locator('#qp-carry input').check();
+    await expect(lukas).toHaveText(before!);
+
+    await detail.locator('.qp-row[data-issue="Outbox pattern standard"] [data-act="move"]').click();
+    await page.locator('#answer-box [data-to="27Q2"]').click();
+    await page.locator('#answer-send').click();
+    await expect(detail.locator('.qp-row[data-issue="Outbox pattern standard"]')).toHaveCount(0);
+
+    const test = detail.locator('.qp-row[data-issue="Testcontainers rollout"]');
+    await test.locator('input').fill('4');
+    await test.locator('[data-act="weight"]').click();
+    await expect(test.locator('.num')).toHaveText('4d');
+
+    await detail.locator('.qp-row[data-issue="Java 21 migration support"] [data-act="handover"]').click();
+    await page.locator('#qp-handover-to').selectOption('priya.nair');
+    await page.locator('#answer-send').click();
+    await expect(detail.locator('.qp-row[data-issue="Java 21 migration support"]')).toHaveCount(0);
+    await page.locator('.qp-person[data-person="priya.nair"]').click();
+    await expect(page.locator('#qp-person .qp-row[data-issue="Java 21 migration support"]')).toBeVisible();
+
+    await page.locator('#qp-commit').click();
+    await expect(page.locator('#qp-committed a')).toHaveAttribute('href', /merge_requests\/\d+$/);
+  });
 });
