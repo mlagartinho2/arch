@@ -20,9 +20,7 @@ import {
 } from './components';
 import {
   answerNote,
-  EARLY_REQUEST_LABEL,
-  EARLY_TEMPLATE,
-  EARLY_TEMPLATE_PATH,
+  isCapacityRequest,
   type EarlyRequest,
   epicsQuery,
   overviewSlug,
@@ -210,7 +208,6 @@ export class Service {
   private planCache = new Map<Increment, { issues: PlanIssue[]; problems: string[] }>();
   /** Open early capacity requests in the follow-ups project, kept from loadItems (no extra request; v0.22) */
   earlyIssues: GlIssue[] = [];
-  private templateKnown?: boolean;
 
   clearPlan() {
     this.planCache.clear();
@@ -407,49 +404,6 @@ export class Service {
   }
 
   /** Whether the follow-ups project has the Capacity request issue template on its default branch (read once). */
-  async hasEarlyTemplate(): Promise<boolean> {
-    if (this.templateKnown === undefined) {
-      try {
-        await this.gl.rawFile(this.project.id, EARLY_TEMPLATE_PATH, this.project.default_branch);
-        this.templateKnown = true;
-      } catch (e) {
-        if (e instanceof GitLabError && e.status === 404) this.templateKnown = false;
-        else throw e;
-      }
-    }
-    return this.templateKnown;
-  }
-
-  /**
-   * Proposes the Capacity request template through a merge request on the follow-ups project (and creates the
-   * `capacity-request` label its quick action needs). Returns the merge request's URL; an open one is reused.
-   */
-  async proposeEarlyTemplate(): Promise<string> {
-    const branch = 'arch/capacity-request-template';
-    const open = (await this.gl.mergeRequests(this.project.id)).find((m) => m.source_branch === branch);
-    if (open) return open.web_url;
-    try {
-      await this.gl.createLabel(this.project.id, EARLY_REQUEST_LABEL, '#0e7490', 'An early request for the architecture team\'s capacity (Arch)');
-    } catch (e) {
-      if (!(e instanceof GitLabError && e.status === 409)) throw e;
-    }
-    await this.gl.commit(this.project.id, {
-      branch,
-      start_branch: this.project.default_branch,
-      commit_message: 'Add the Capacity request issue template (Arch)',
-      actions: [{ action: 'create', file_path: EARLY_TEMPLATE_PATH, content: EARLY_TEMPLATE }],
-    });
-    const mr = await this.gl.createMergeRequest(this.project.id, {
-      source_branch: branch,
-      target_branch: this.project.default_branch,
-      title: 'Add the Capacity request issue template',
-      description:
-        'Teams that need the architecture team before they have an epic or issue open an issue from this template. Arch reads its lines and shows it under Planning > Requests.',
-      remove_source_branch: true,
-    });
-    return mr.web_url;
-  }
-
   /**
    * Answers an early request on its issue in the follow-ups project: the same `arch::` label and comment as a team
    * request; a decline also closes the issue. `close` closes it (e.g. once the team's own issue exists).
@@ -601,7 +555,7 @@ export class Service {
       this.gl.issues(pid, { state: 'all', labels: LABELS.decision }),
       this.gl.issues(pid, { state: 'all', labels: LABELS.meeting }),
     ]);
-    this.earlyIssues = batches[0].filter((i) => i.labels.includes(EARLY_REQUEST_LABEL));
+    this.earlyIssues = batches[0].filter(isCapacityRequest);
     const map = new Map<number, Item>();
     for (const issue of batches.flat()) {
       const it = toItem(issue);
@@ -616,7 +570,7 @@ export class Service {
     // Early capacity requests aren't items: keep their list current here.
     for (const i of changed) {
       this.earlyIssues = this.earlyIssues.filter((x) => x.iid !== i.iid);
-      if (i.state === 'opened' && i.labels.includes(EARLY_REQUEST_LABEL)) this.earlyIssues.push(i);
+      if (i.state === 'opened' && isCapacityRequest(i)) this.earlyIssues.push(i);
     }
     return changed;
   }

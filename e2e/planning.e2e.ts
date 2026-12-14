@@ -78,11 +78,13 @@ test.describe('capacity planner', () => {
     await expect(page.locator('#ov-initiatives tbody tr')).toHaveCount(2);
   });
 
-  test("requests: answer other teams on their issues; a decline needs a reason and takes us off", async ({ page }) => {
+  test("requests: issues assigned to us without a request are folded; a decline needs a reason and takes us off", async ({ page }) => {
     await page.locator('[data-nav="requests"]').click();
     await expect(page).toHaveURL(/#\/requests$/);
-    await expect(page.locator('[data-tab="open"] .count')).toHaveText('25'); // 22 team issues + 3 early requests
-    await expect(page.locator('[data-tab="planning"] .count')).toHaveText('1');
+    await expect(page.locator('[data-tab="open"] .count')).toHaveText('3'); // requests from the request page only
+    const assigned = page.locator('#req-assigned');
+    await expect(assigned.locator('summary .count')).toHaveText('22');
+    await assigned.locator('summary').click();
     const batch = page.locator('.req-row[data-issue="Batch framework choice"]');
     await expect(batch).toContainText('110%');
     await expect(batch).toContainText('129%');
@@ -94,7 +96,7 @@ test.describe('capacity planner', () => {
     await page.keyboard.type('we are full this quarter.');
     await page.locator('#answer-send').click();
     await expect(batch).toHaveCount(0);
-    await expect(page.locator('[data-tab="open"] .count')).toHaveText('24');
+    await expect(assigned.locator('summary .count')).toHaveText('21');
 
     const cards = page.locator('.req-row[data-issue="Card vault Java client"]');
     await cards.locator('[data-answer="planning"]').click();
@@ -107,7 +109,7 @@ test.describe('capacity planner', () => {
     await page.locator('#req-person').selectOption('anna.keller');
     await page.locator('.req-group[data-inc="26Q4"] h4 input').check();
     await page.locator('#req-accept-picked').click();
-    await expect(page.locator('#req-empty')).toBeVisible();
+    await expect(page.locator('#req-assigned-empty')).toBeVisible();
     await page.locator('[data-tab="answered"]').click();
     await expect(page.locator('.req-row[data-issue="Cards frontend review"]')).toBeVisible();
 
@@ -116,18 +118,15 @@ test.describe('capacity planner', () => {
     await expect(page.locator('#team-load tr[data-person="lukas.brunner"]')).toContainText('110%');
   });
 
-  test('early requests: from the issue template, answered and closed in the follow-ups project', async ({ page }) => {
+  test('requests from the follow-ups project: answered and closed there', async ({ page }) => {
     await page.goto('/#/requests');
     const early = page.locator('#early-requests');
     await expect(early.locator('.req-row')).toHaveCount(3);
-    await expect(page.locator('[data-tab="open"] .count')).toHaveText('25');
+    await expect(page.locator('[data-tab="open"] .count')).toHaveText('3');
     const llm = early.locator('.req-row[data-issue="LLM vendor evaluation for customer insights"]');
     await expect(llm).toContainText('Priya Nair');
     await expect(llm).toContainText('→');
     await expect(early.locator('.req-row[data-issue="Help with the mobile app architecture"] .req-problems')).toContainText('isn\'t like 27Q3');
-
-    await page.locator('#early-template-add').click();
-    await expect(page.locator('#early-template-mr')).toHaveAttribute('href', /merge_requests\/\d+$/);
 
     await llm.locator('[data-answer="accepted"]').click();
     await page.locator('#answer-send').click();

@@ -199,8 +199,8 @@ capacity:
 ```
 
 - **Overview** (`g c`), for upper management: how many days the team has, how much is planned, where the capacity goes (your initiatives, other teams' deliverables, the reserve, not yet planned), by domain and by team supported, the quarters at a glance and your initiatives with their progress and health status. **Copy as Markdown**, or **Publish to wiki**: Arch writes the page `capacity/27Q1` (one per quarter or selection) to your group's wiki, so management reads it in GitLab without Arch or a token. Publishing again replaces the page; the wiki keeps the history.
-- **Requests** (`g q`): a team asks for one of your people by assigning them on an issue under one of its epics. Arch lists those assignments, from this quarter on, with what each does to the person's load (*load 110% → 129%*). Answer with **Accept**, **Quarter Planning** or **Decline** (with a reason); Arch puts the label `arch::accepted`, `arch::planning` or `arch::declined` on the team's issue and posts your message as a comment, and a decline takes your people off the issue. Tick several to accept them at once.
-- **Early requests**: a team that needs you before it has an epic or issue opens an issue from the *Capacity request* template in your follow-ups project (team, quarter, days, who: a domain or @someone). Arch shows these first on Requests, with what's missing in them and the load each would add, and you answer the same way (a decline also closes it; **Close** one you accepted once the team has its own issue). If the template isn't there yet, **Propose the template** opens a merge request that adds it; afterwards **Copy link for teams** gives the link that opens a new request.
+- **Requests** (`g q`): other teams ask for your people on the **request page** (below), the one channel for requests. Arch lists their requests, earliest quarter first, with the people each would book (those named, else each domain's SME) and what it does to their load (*load 19% → 43%*), the priority and the date it's needed by. Answer with **Accept**, **Quarter Planning** or **Decline** (with a reason); Arch puts the label `arch::accepted`, `arch::planning` or `arch::declined` on the request and posts your message as a comment, which the team sees on the request page and in GitLab; a decline also closes it, and **Close** closes one you accepted once the team has planned it. The banner gives the page's link (**Copy link for teams**) and **+ Request for a team**, for a request that reached you some other way. Issues assigned to your people under other teams' epics without a request are folded under **Assigned to us without a request**: they still count on Team load, and you can still answer them there.
+- **The request page** (`request.html`, next to Arch: e.g. `https://architecture.pages.example.com/arch/request.html`): what other teams see. They sign in with GitLab, say what they need, for which team and quarter, roughly how many days, which expertise (or someone specific), by when and how urgent, and the details; **Send request** writes an issue in your follow-ups project (label `capacity-request`). Under **My team's requests** they follow each request and read your answer. They need to see the follow-ups project (Guest is enough). **Try it with demo data** shows it without GitLab.
 - **Quarter planning** (`g i`), for the Quarter Planning ceremony: the next quarter for everyone, with the work still open in the current quarter carried over (untick to leave it out), requests not answered yet and early requests. Click a person to see their issues and fix the plan there: **Set weight** on issues without one, move one of your own epics to another quarter (**→ 27Q2**; Arch comments on the epic and its `Increment::` label changes), **Hand over…** an issue to someone less loaded (Arch shows each person's load after taking it). **Commit 27Q1 plan** writes what you agreed to `plans/2027.yml` in your follow-ups project through a merge request, to compare later with what happened.
 - **Team load** (`g l`): everyone's booked days against what is left after the reserve, split into your initiatives and other teams' deliverables, with who is over capacity and which issues have no weight. **Copy as Markdown** for a status report. Click a name for **one person**: every increment at a glance and their issues by team.
 - **Absences:** on Team load, **Import absences…** reads the CSV export of your HR tool: the user in column 1 (their GitLab username or name), the type in 3, the start date in 4 (MM/DD/YYYY), `X` in 5 when the first day is a half day, the end date in 6, `X` in 7 when the last day is a half day, and a comment in 9. Arch shows what it found and which lines it left out, then saves them to `plans/absences.yml` in your follow-ups project (members of that project can read them). Each import replaces the absences of the people in the file. Absences count in working days (Monday to Friday) and come off a person's days per quarter before the reserve; public holidays aren't known, so keep `days` net of them.
@@ -208,6 +208,20 @@ capacity:
 - **Quarters:** click a quarter to see it; Ctrl-click (Cmd-click) or Shift-click adds or removes quarters, and their capacity adds up. **Now** shows this quarter plus everything already in progress in other quarters (work started early or running late), handy for the round with the team.
 
 Needs GitLab Premium or Ultimate (epics) and reads them with GraphQL, one request per group.
+
+### Publish Arch and the request page on GitLab Pages
+
+The `pages` job in `.gitlab-ci.yml` builds Arch on the default branch and publishes it with GitLab Pages: Arch at `…/index.html`, the request page at `…/request.html`. Set these CI/CD variables (Settings ▸ CI/CD ▸ Variables) so the request page knows where to write:
+
+| Variable | Example |
+|---|---|
+| `VITE_ARCH_GITLAB_URL` | `https://gitlab.example.com` |
+| `VITE_ARCH_FOLLOWUPS_PROJECT` | `architecture/follow-ups` |
+| `VITE_ARCH_STANDARDS_PROJECT` | `architecture/standards` (for topics.yml: teams and domains) |
+| `VITE_ARCH_TOPICS_FILE` | `topics.yml` (the default) |
+| `VITE_ARCH_OAUTH_CLIENT_ID` | the application ID below (optional) |
+
+For **Sign in with GitLab**, add an application (your group's Settings ▸ Applications, or the Admin area): callback URL the request page's address (`https://…/request.html`), **Confidential** off, scope `api`. Put its application ID in `VITE_ARCH_OAUTH_CLIENT_ID`; there is no secret to keep. Without it, people sign in with a personal access token. Teams need to open the Pages site (Settings ▸ Pages access: everyone with access to the project, or public on your instance) and to see the follow-ups project (Guest is enough; with Guest, GitLab leaves the `capacity-request` label off and Arch finds the request by a marker in its text).
 
 ## Views
 
@@ -242,6 +256,9 @@ src/lib/topics.ts    topics.yml, topic labels, team × topic matrix, campaigns
 src/lib/components.ts  component updates: build files, versions, baseline
 src/lib/capacity.ts  capacity planner: increments, the capacity block, load, the epics query
 src/lib/absences.ts  absences: the HR export (CSV), plans/absences.yml, working days
+src/lib/requestService.ts  the request page: send a request, read the requests and answers
+src/lib/oauth.ts     Sign in with GitLab (OAuth with PKCE) for the request page
+src/request/         the request page (request.html)
 src/lib/demo.ts      in-memory fake GitLab (demo mode + tests)
 src/editor/          the Markdown editor (CodeMirror 6), renderer, checks and completions, ported from GitLab Everything
 src/editor/rich/     the rich text editor (ProseMirror), Markdown in and out
