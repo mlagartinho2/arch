@@ -514,15 +514,9 @@ function RequestForm({ svc, today, onSent }: { svc: RequestService; today: strin
       <aside className="rq-side">
         <h4>What happens next</h4>
         <ol>
-          <li>
-            <b>Arch opens an issue</b> in {svc.target.followupsProject}, with you as its author.
-          </li>
-          <li>
-            <b>The architecture team answers:</b> accepted, kept for Quarter Planning, or declined with a reason.
-          </li>
-          <li>
-            <b>GitLab tells you</b> (the answer is a comment on your issue), and you see it under My team's requests.
-          </li>
+          <li>An issue opens in {svc.target.followupsProject}.</li>
+          <li>The architecture team accepts, keeps it for Quarter Planning, or declines.</li>
+          <li>GitLab notifies you; the answer shows under My team's requests.</li>
         </ol>
         <h4>Stored as</h4>
         <pre className="rq-pre" id="rq-preview">
