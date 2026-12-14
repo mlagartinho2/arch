@@ -51,10 +51,25 @@ export function guessTeam(topics: Pick<TopicsConfig, 'teams'>, username: string)
   return (topics.teams.find((t) => t.requesters?.includes(username)) ?? topics.teams.find((t) => Object.values(t.contacts).includes(username)))?.name ?? '';
 }
 
+/** The architecture team as topics.yml names it (capacity people, SMEs, deputies), each once: whom a team can ask for by name. */
+export function architects(topics: TopicsConfig): string[] {
+  const out = new Set<string>();
+  for (const p of topics.capacity?.people ?? []) out.add(p.username);
+  for (const t of topics.topics) for (const u of [t.sme, t.deputy]) if (u) out.add(u);
+  return [...out];
+}
+
+/** One GraphQL request for the names of several users. */
+export const USERS_QUERY = `query ArchUsers($usernames: [String!]) {
+  users(usernames: $usernames, first: 100) { nodes { username name } }
+}`;
+
 export class RequestService {
   me!: GlUser;
   project!: GlProject;
   topics: TopicsConfig = EMPTY_TOPICS;
+  /** The architecture team with their names (v0.25.1), for "Someone specific"; empty when topics.yml can't be read */
+  people: { username: string; name: string }[] = [];
 
   constructor(
     public gl: GitLab,
@@ -78,6 +93,22 @@ export class RequestService {
     } catch (e) {
       this.topics = { ...EMPTY_TOPICS, problems: [`Couldn't read ${file}: ${(e as Error).message}`] };
     }
+    const names = architects(this.topics);
+    if (names.length) {
+      const found = new Map<string, string>();
+      try {
+        const { data } = await this.gl.graphql<{ users: { nodes: { username: string; name: string }[] } | null }>(USERS_QUERY, { usernames: names });
+        for (const u of data.users?.nodes ?? []) found.set(u.username.toLowerCase(), u.name);
+      } catch {
+        /* names are a nicety: fall back to usernames */
+      }
+      this.people = names.map((u) => ({ username: u, name: found.get(u.toLowerCase()) ?? u }));
+    }
+  }
+
+  /** A username's name when known (the architecture team), else the username. */
+  nameOf(username: string): string {
+    return this.people.find((p) => p.username.toLowerCase() === username.toLowerCase())?.name ?? username;
   }
 
   /** Every capacity request, newest first: the labelled ones and the person's own (one GraphQL request). */

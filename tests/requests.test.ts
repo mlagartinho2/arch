@@ -142,6 +142,10 @@ describe('the request page against GitLab', () => {
     await rq.init();
     expect(rq.me.username).toBe('sofia.ricci');
     expect(guessTeam(rq.topics, rq.me.username)).toBe('Data');
+    // The architecture team's names, read in one GraphQL request, for "Someone specific".
+    expect(rq.people).toContainEqual({ username: 'priya.nair', name: 'Priya Nair' });
+    expect(rq.nameOf('lukas.brunner')).toBe('Lukas Brunner');
+    expect(rq.nameOf('nobody')).toBe('nobody');
     const before = await rq.list(today);
     expect(before.find((r) => r.title === 'LLM vendor evaluation for customer insights')?.reply).toEqual({ closed: false });
     const fake2 = createFakeGitLab(db, false, { as: 'elena.meier' });

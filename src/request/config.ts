@@ -45,6 +45,23 @@ export interface Session {
 const SESSION_KEY = 'arch.request.v1';
 const TEAM_KEY = 'arch.request-team.v1';
 export const DRAFT_KEY = 'arch.request-draft.v1';
+const RICH_KEY = 'arch.request-rich.v1';
+
+/** Rich text for the details unless the person switched to Markdown on this page (v0.25.1). */
+export const loadRich = () => {
+  try {
+    return localStorage.getItem(RICH_KEY) !== 'md';
+  } catch {
+    return true;
+  }
+};
+export const saveRich = (on: boolean) => {
+  try {
+    localStorage.setItem(RICH_KEY, on ? 'rich' : 'md');
+  } catch {
+    /* ignore */
+  }
+};
 
 export function loadSession(): Session | null {
   try {

@@ -762,6 +762,11 @@ export function createFakeGitLab(initial?: Db, persist = false, opts: { as?: str
 
   /** Answers the app's GraphQL: the capacity planner's (ArchIncrementEpics, epic notes) and the request page's (v0.25). */
   const graphql = (query: string, vars: Record<string, unknown>) => {
+    // The request page (v0.25.1): names of several users at once.
+    if (/query ArchUsers/.test(query)) {
+      const want = ((vars.usernames as string[]) ?? []).map((x) => x.toLowerCase());
+      return { data: { users: { nodes: [...db.users, ...(db.outsiders ?? [])].filter((x) => want.includes(x.username.toLowerCase())).map((x) => ({ username: x.username, name: x.name })) } } };
+    }
     // The request page (v0.25): capacity requests in the follow-ups project, labelled or written by the person, with their comments.
     if (/query ArchCapacityRequests/.test(query)) {
       const p = proj(String(vars.project ?? ''));

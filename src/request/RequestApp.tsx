@@ -1,5 +1,5 @@
 /* The request page (v0.25): other teams ask the architecture team for capacity here, and follow the answers. */
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   fmtDays,
   REPLY_STATE_LABEL,
@@ -18,13 +18,14 @@ import { guessTeam, RequestService, type RequestTarget, type TeamRequest } from 
 import { demoSettings, DEFAULT_DRAWIO_URL } from '../lib/settings';
 import { todayIso } from '../lib/dates';
 import { MarkdownEditor, type EditorHandle } from '../editor/MarkdownEditor';
-import { FormatTools, MarkdownView, MOD } from '../editor/parts';
+import { FormatTools, MarkdownView, MOD, RichEditor, Segmented } from '../editor/parts';
+import type { RichHandle } from '../editor/rich/RichEditor';
 import { archCompletions } from '../editor/completions';
 import { mdRender } from '../editor/markdown';
 import { setUploadHost } from '../editor/uploads';
 import { ArchMark } from '../components/ArchMark';
 import { requestersConfigured, requestTeams } from '../lib/topics';
-import { DRAFT_KEY, loadSession, loadTeam, pageAddress, pageConfig, saveSession, saveTeam, type PageConfig, type Session } from './config';
+import { DRAFT_KEY, loadRich, loadSession, saveRich, loadTeam, pageAddress, pageConfig, saveSession, saveTeam, type PageConfig, type Session } from './config';
 
 type Route = 'new' | 'mine';
 const routeFromHash = (): Route => (location.hash.startsWith('#/mine') ? 'mine' : 'new');
@@ -394,16 +395,32 @@ function RequestFormFor({ svc, today, onSent, allowed }: { svc: RequestService; 
     details: d.details,
   };
   const missing = requestInputProblems(input);
-  const completions = useMemo(
-    () =>
-      archCompletions({
-        mode: 'comment',
-        today,
-        people: async (q) => (await svc.gl.projectMembers(svc.project.id, q).catch(() => [])).map((u) => ({ username: u.username, name: u.name })),
-        items: () => [],
-      }),
+  const richData = useMemo(
+    () => ({
+      mode: 'comment' as const,
+      today,
+      people: async (q: string) => (await svc.gl.projectMembers(svc.project.id, q).catch(() => [])).map((u) => ({ username: u.username, name: u.name })),
+      items: () => [],
+    }),
     [svc, today],
   );
+  const completions = useMemo(() => archCompletions(richData), [richData]);
+  // Rich text by default on this page (Marco's choice, v0.25.1); a switch back to Markdown is remembered in this browser.
+  const [rich, setRichState] = useState(loadRich);
+  const richEditor = useRef<RichHandle>(null);
+  const setRich = (on: boolean) => {
+    setRichState(on);
+    saveRich(on);
+  };
+  // Back in Markdown: the Markdown editor takes the text the rich text editor wrote.
+  useEffect(() => {
+    if (rich) return;
+    const v = editor.current?.view();
+    if (v && v.state.doc.toString() !== d.details) editor.current?.setText(d.details);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rich]);
+  const chosen = input.users;
+  const addable = svc.people.filter((p) => !chosen.some((u) => u.toLowerCase() === p.username.toLowerCase()));
   const send = async () => {
     if (missing.length || busy) return;
     setBusy(true);
@@ -518,28 +535,76 @@ function RequestFormFor({ svc, today, onSent, allowed }: { svc: RequestService; 
           )}
           <span className="rq-hint">Their expert is asked first.</span>
         </div>
-        <label>
-          <span>
+        <div className="rq-field">
+          <span className="rq-label">
             Someone specific <span className="rq-opt">optional</span>
           </span>
-          <input id="rq-users" value={d.users} onChange={(e) => set('users', e.target.value)} placeholder="@username" />
-        </label>
+          {svc.people.length ? (
+            <div className="rq-chips" id="rq-users">
+              {chosen.map((u) => (
+                <span key={u} className="rq-chip on rq-person" data-user={u}>
+                  {svc.nameOf(u)}
+                  <button type="button" aria-label={`Remove ${svc.nameOf(u)}`} onClick={() => set('users', chosen.filter((x) => x !== u).join(' '))}>
+                    ×
+                  </button>
+                </span>
+              ))}
+              {addable.length > 0 && (
+                <select id="rq-users-add" value="" aria-label="Add someone" onChange={(e) => e.target.value && set('users', [...chosen, e.target.value].join(' '))}>
+                  <option value="">{chosen.length ? 'Add someone else…' : 'Pick someone from the architecture team…'}</option>
+                  {addable.map((p) => (
+                    <option key={p.username} value={p.username}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+          ) : (
+            <input id="rq-users" value={d.users} onChange={(e) => set('users', e.target.value)} placeholder="@username" />
+          )}
+        </div>
         <div className="rq-field">
           <span className="rq-label">Details</span>
           <div className="ed-card composer big">
-            <FormatTools editor={editor} compact />
-            <MarkdownEditor
-              ref={editor}
-              id="rq-details"
-              initial={d.details}
-              onChange={(v) => set('details', v)}
-              completions={completions}
-              placeholder="What should we do, by when, and who is your contact?"
-              label="Details in Markdown"
-              lineNumbers={false}
+            <FormatTools
+              editor={editor}
+              rich={rich ? richEditor : null}
               compact
-              hooks={{ submit: () => latest.current(), save: () => latest.current() }}
+              right={
+                <span id="rq-mode" className="rich-switch">
+                  <Segmented value={rich ? 'rich' : 'md'} onChange={(m) => setRich(m === 'rich')} label="Editing mode" options={[['md', 'Markdown'], ['rich', 'Rich text']]} />
+                </span>
+              }
             />
+            {rich && (
+              <Suspense fallback={<div className="rich-host"><p className="muted">Loading rich text…</p></div>}>
+                <RichEditor
+                  ref={richEditor}
+                  id="rq-rich"
+                  initial={d.details}
+                  onChange={(v) => set('details', v)}
+                  data={richData}
+                  placeholder="What should we do, by when, and who is your contact?"
+                  label="Details in rich text"
+                  onSave={() => latest.current()}
+                />
+              </Suspense>
+            )}
+            <div style={{ display: rich ? 'none' : 'contents' }}>
+              <MarkdownEditor
+                ref={editor}
+                id="rq-details"
+                initial={d.details}
+                onChange={(v) => set('details', v)}
+                completions={completions}
+                placeholder="What should we do, by when, and who is your contact?"
+                label="Details in Markdown"
+                lineNumbers={false}
+                compact
+                hooks={{ submit: () => latest.current(), save: () => latest.current() }}
+              />
+            </div>
           </div>
         </div>
         {error && <div className="banner err">{error}</div>}
@@ -622,7 +687,7 @@ function MyRequests({ svc, today, onNew }: { svc: RequestService; today: string;
                   {r.form.team && <> · {r.form.team}</>} · by {r.author.name} on {r.created}
                   {r.form.days !== undefined && <> · {fmtDays(r.form.days)} asked</>}
                   {(r.form.domains.length > 0 || r.form.users.length > 0) && (
-                    <> · {[...r.form.domains.map((id) => svc.topics.topics.find((t) => t.id === id)?.name ?? id), ...r.form.users.map((u) => '@' + u)].join(', ')}</>
+                    <> · {[...r.form.domains.map((id) => svc.topics.topics.find((t) => t.id === id)?.name ?? id), ...r.form.users.map((u) => svc.nameOf(u))].join(', ')}</>
                   )}
                   {r.form.neededBy && <> · needed by {r.form.neededBy}</>}
                   {r.form.priority && <> · {r.form.priority}</>}
