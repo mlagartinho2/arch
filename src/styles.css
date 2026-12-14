@@ -1191,7 +1191,7 @@ span.who { display: inline-flex; align-items: center; gap: 6px; }
 .rq-wrap { display: flex; }
 .rq-stored > summary { cursor: pointer; }
 .rq-stored .rq-pre { margin-top: 6px; }
-.rq-form { flex: 1; max-width: 900px; display: flex; flex-direction: column; gap: 16px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 22px 24px; }
+.rq-form { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 16px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 22px 24px; }
 .rq-intro { margin: 0; }
 .rq-note { margin-top: -6px; }
 .rq-field { display: flex; flex-direction: column; gap: 5px; }
