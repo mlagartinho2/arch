@@ -857,7 +857,7 @@ export function requestDescription(r: RequestInput): string {
     REQUEST_FORM_MARKER,
     `Team: ${oneLine(r.team)}`,
     `Quarter: ${r.increment}`,
-    `Days: ${r.days}`,
+    `Days: ${r.days > 0 ? r.days : ''}`,
     `Who: ${who}`,
     ...(r.link?.trim() ? [`Link: ${oneLine(r.link)}`] : []),
     ...(r.neededBy ? [`Needed by: ${r.neededBy}`] : []),

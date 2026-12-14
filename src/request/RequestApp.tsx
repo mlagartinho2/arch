@@ -390,7 +390,10 @@ function RequestForm({ svc, today, onSent }: { svc: RequestService; today: strin
   return (
     <div className="rq-wrap">
       <div className="rq-form" id="rq-form">
-        <p className="muted rq-intro">Ask the architecture team for time. Your request goes to the team's queue; you'll see the answer under My team's requests and in GitLab.</p>
+        <p className="muted rq-intro">
+          Ask the architecture team for time. Sending opens an issue in {svc.target.followupsProject}; the team accepts, keeps it for Quarter Planning or
+          declines, and you see the answer under My team's requests (GitLab notifies you too).
+        </p>
         {svc.topics.problems.length > 0 && <div className="muted small rq-note">The list of teams and domains couldn't be read ({svc.topics.problems[0]}): type them instead.</div>}
         <label>
           What do you need?
@@ -510,19 +513,13 @@ function RequestForm({ svc, today, onSent }: { svc: RequestService; today: strin
             {missing.length ? `Still needed: ${missing.join(', ')}.` : `${MOD}+Enter sends. The draft is kept while you type.`}
           </span>
         </div>
+        <details className="rq-stored">
+          <summary className="muted small">What the issue will say</summary>
+          <pre className="rq-pre" id="rq-preview">
+            {requestDescription(input).split('\n## What you need')[0].replace(/^<!--.*-->\n/, '')}
+          </pre>
+        </details>
       </div>
-      <aside className="rq-side">
-        <h4>What happens next</h4>
-        <ol>
-          <li>An issue opens in {svc.target.followupsProject}.</li>
-          <li>The architecture team accepts, keeps it for Quarter Planning, or declines.</li>
-          <li>GitLab notifies you; the answer shows under My team's requests.</li>
-        </ol>
-        <h4>Stored as</h4>
-        <pre className="rq-pre" id="rq-preview">
-          {requestDescription(input).split('\n## What you need')[0].replace(/^<!--.*-->\n/, '')}
-        </pre>
-      </aside>
     </div>
   );
 }
