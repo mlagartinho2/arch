@@ -115,7 +115,8 @@ function Quarter({ cfg }: { cfg: CapacityConfig }) {
         <div className="qp-step">
           <b>1 · Capacity</b>
           <span>
-            {fmtDays(sum((p) => p.load.days))} in {inc}, {fmtDays(available)} after the reserve
+            {fmtDays(sum((p) => p.load.days))} in {inc}
+            {sum((p) => p.load.absent) ? `, ${fmtDays(sum((p) => p.load.absent))} away` : ''}, {fmtDays(available)} after the reserve
           </span>
         </div>
         <label className="qp-step" id="qp-carry">
@@ -273,7 +274,8 @@ function PersonPlan({
           <b>{person(p.username).name}</b>
           <div className="muted small">
             {sme.length ? `${sme.join(', ')} · SME · ` : ''}
-            {me?.days ?? 0} days in {inc}, {Math.round(p.load.reserve * 100)}% reserve → {fmtDays(p.load.available)} available
+            {me?.days ?? 0} days in {inc}
+            {p.load.absent ? `, ${fmtDays(p.load.absent)} away` : ''}, {Math.round(p.load.reserve * 100)}% reserve → {fmtDays(p.load.available)} available
           </div>
         </div>
         <span className="qp-big">

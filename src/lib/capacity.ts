@@ -8,6 +8,7 @@
 //   architecture team's own group. An issue counts for a tracked person when they are one of its assignees.
 // - The weight is the effort in man-days. Status: closed with `status::Done` = done, closed without it = dropped,
 //   open with `status::In Progress` = in progress, anything else = not started (each team's own steps in between).
+import { absenceDays, type Absence } from './absences';
 import { fromIso } from './dates';
 
 /** "27Q1" */
@@ -27,6 +28,8 @@ export interface CapacityConfig {
   /** Team default reserve, 0 to 1 (default 0.3) */
   reserve: number;
   people: CapacityPerson[];
+  /** Absences from `plans/absences.yml` in the follow-ups project (v0.24); set by the service, not by topics.yml */
+  absences?: Absence[];
 }
 
 export const DEFAULT_RESERVE = 0.3;
@@ -115,6 +118,24 @@ export function incrementDates(inc: Increment): { start: string; end: string } {
 export function incrementWindow(today: string): Increment[] {
   const cur = incrementOf(today);
   return [-1, 0, 1, 2, 3].map((n) => shiftIncrement(cur, n));
+}
+
+// ---------- absences (v0.24) ----------
+
+/** Working days `user` is away in the increments (calendar quarters). */
+export function absentDays(absences: Absence[] | undefined, user: string, incs: Increment[]): number {
+  let n = 0;
+  for (const inc of incs) {
+    const { start, end } = incrementDates(inc);
+    for (const a of absences ?? []) if (a.user === user && a.end >= start && a.start <= end) n += absenceDays(a, start, end);
+  }
+  return Math.round(n * 10) / 10;
+}
+
+/** The absences of `user` that touch the increments, oldest first. */
+export function absencesIn(absences: Absence[] | undefined, user: string, incs: Increment[]): Absence[] {
+  const ranges = incs.map(incrementDates);
+  return (absences ?? []).filter((a) => a.user === user && ranges.some((r) => a.end >= r.start && a.start <= r.end));
 }
 
 /** "Increment::27Q1" → "27Q1"; the first such label of an epic. */
@@ -272,12 +293,14 @@ export interface PersonLoad {
   username: string;
   /** The increment, or the scope's name ("26Q4 + 27Q1", "26Q4 + in progress") */
   increment: string;
-  /** Days in the scope's increments before the reserve (days per increment × increments) */
+  /** Days in the scope's increments before absences and the reserve (days per increment × increments) */
   days: number;
+  /** Working days away in the scope's increments (plans/absences.yml), at most `days` */
+  absent: number;
   /** The person's reserve share, 0 to 1 */
   reserve: number;
   reserveDays: number;
-  /** Days left for planned work: days minus the reserve */
+  /** Days left for planned work: days minus absences, minus the reserve of what is left */
   available: number;
   /** Days booked on our own epics and on other teams' epics (dropped issues not counted) */
   own: number;
@@ -298,9 +321,10 @@ export function personLoad(cfg: CapacityConfig, username: string, scope: Increme
   const sc = asScope(scope);
   const person = cfg.people.find((p) => p.username === username);
   const days = (person?.days ?? 0) * sc.incs.length;
+  const absent = Math.min(absentDays(cfg.absences, username, sc.incs), days);
   const reserve = person?.reserve ?? cfg.reserve;
-  const reserveDays = round1(days * reserve);
-  const available = round1(days - reserveDays);
+  const reserveDays = round1((days - absent) * reserve);
+  const available = round1(days - absent - reserveDays);
   const issues = all.filter((i) => inScope(i, sc) && i.assignees.includes(username));
   const byStatus: Record<PlanStatus, number> = { 'not-started': 0, 'in-progress': 0, done: 0, dropped: 0 };
   let own = 0;
@@ -320,6 +344,7 @@ export function personLoad(cfg: CapacityConfig, username: string, scope: Increme
     username,
     increment: scopeName(sc),
     days,
+    absent,
     reserve,
     reserveDays,
     available,
@@ -337,6 +362,7 @@ export interface TeamLoad {
   increment: string;
   people: PersonLoad[];
   days: number;
+  absent: number;
   reserveDays: number;
   available: number;
   own: number;
@@ -357,6 +383,7 @@ export function teamLoad(cfg: CapacityConfig, scope: Increment | Scope, all: Pla
     increment: scopeName(sc),
     people,
     days: sum((p) => p.days),
+    absent: sum((p) => p.absent),
     reserveDays: sum((p) => p.reserveDays),
     available,
     own: sum((p) => p.own),
@@ -535,6 +562,7 @@ export function overviewMarkdown(
     `| Our initiatives | ${fmtDays(t.own)} | ${pct(t.own)}% |`,
     `| Other teams' deliverables | ${fmtDays(t.team)} | ${pct(t.team)}% |`,
     `| Reserve | ${fmtDays(t.reserveDays)} | ${pct(t.reserveDays)}% |`,
+    ...(t.absent ? [`| Absences | ${fmtDays(t.absent)} | ${pct(t.absent)}% |`] : []),
     `| Not yet planned | ${fmtDays(ov.free)} | ${pct(ov.free)}% |`,
     ...(ov.overBy ? [`| Booked beyond capacity | ${fmtDays(ov.overBy)} | |`] : []),
     '',
@@ -543,6 +571,7 @@ export function overviewMarkdown(
     `  "Our initiatives" : ${t.own}`,
     `  "Other teams" : ${t.team}`,
     `  "Reserve" : ${t.reserveDays}`,
+    ...(t.absent ? [`  "Absences" : ${t.absent}`] : []),
     `  "Not yet planned" : ${ov.free}`,
     '```',
   ];
