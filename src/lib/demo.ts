@@ -113,7 +113,7 @@ interface FakeEpic {
 }
 
 const BASE = 'https://gitlab.demo.local';
-const STORE_KEY = 'arch.demo-db.v9';
+const STORE_KEY = 'arch.demo-db.v10';
 
 const users: GlUser[] = [
   { id: 1, username: 'marco', name: 'Marco' },
@@ -572,6 +572,8 @@ export function seedDb(today = todayIso(), opts: { labels?: boolean } = { labels
   early('Security architecture for the open banking API', 'priya.nair', `Team: Payments\nQuarter: ${quarter(today, 2)}\nDays: 15\nWho: Vulnerabilities\nLink: (your epic or roadmap item, if there is one)`, 2);
   early('LLM vendor evaluation for customer insights', 'sofia.ricci', `Team: Data\nQuarter: ${quarter(today, 1)}\nDays: 10\nWho: @priya.nair`, 4);
   early('Help with the mobile app architecture', 'anna.keller', 'Team: Cards\nQuarter: next year\nDays: a few\nWho: Mobile', 1);
+  // Answered and closed (v0.25): shown to the Data team on the request page.
+  mk({ title: 'Kafka topic naming review', labels: ['capacity-request', 'arch::declined'], author: 'sofia.ricci', ago: 20, closed: true, desc: `<!-- arch:capacity-request -->\nTeam: Data\nQuarter: ${quarter(today, 0)}\nDays: 2\nWho: Architecture\n\n## What you need\n\nA review of our topic names.\n` });
   db.seq = 2000;
   db.issues.forEach((i) => (db.notes[`11:${i.iid}`] = []));
   const note = (title: string, who: string, body: string, daysAgo: number, system = false) => {
@@ -584,6 +586,7 @@ export function seedDb(today = todayIso(), opts: { labels?: boolean } = { labels
   note('Write ADR for Kafka adoption', 'marco', "Follow-up moved: waiting for the platform team's numbers.", 4);
   note('Write ADR for Kafka adoption', 'sofia.ricci', 'Numbers are in the capacity sheet. Two services still need a consumer group each.', 2);
   note('Share load-test results of the new gateway', 'jonas.weber', 'Running the last scenario on Thursday, results by Friday.', 3);
+  note('Kafka topic naming review', 'marco', "<!-- arch:request=declined -->\nThe architecture team can't take this on: the event naming standard covers it. Ask us in the weekly office hours if something is unclear.", 18);
   db.epics = seedEpics(today);
   return db;
 }
@@ -707,7 +710,8 @@ function page<T>(list: T[], q: URLSearchParams) {
   return json(list.slice((pg - 1) * per, pg * per), 200, { 'x-next-page': pg * per < list.length ? String(pg + 1) : '' });
 }
 
-export function createFakeGitLab(initial?: Db, persist = false) {
+/** `as`: the signed-in user (default: the first, Marco); the request page's demo signs in as someone from a team. */
+export function createFakeGitLab(initial?: Db, persist = false, opts: { as?: string } = {}) {
   const db: Db = initial ?? loadPersisted() ?? seedDb();
   const save = () => {
     if (!persist) return;
@@ -721,7 +725,7 @@ export function createFakeGitLab(initial?: Db, persist = false) {
     const dec = decodeURIComponent(idOrPath);
     return db.projects.find((p) => String(p.id) === dec || p.path_with_namespace === dec);
   };
-  const me = db.users[0];
+  const me = (opts.as && db.users.find((u) => u.username === opts.as)) || db.users[0];
 
   /** Apply a merge request's branch changes to its target branch. */
   const merge = (pid: number, iid: number) => {
@@ -751,8 +755,37 @@ export function createFakeGitLab(initial?: Db, persist = false) {
     return g ? `group:${g.id}` : null;
   };
 
-  /** Answers the capacity planner's query (ArchIncrementEpics), the only GraphQL the app sends. */
+  /** Answers the app's GraphQL: the capacity planner's (ArchIncrementEpics, epic notes) and the request page's (v0.25). */
   const graphql = (query: string, vars: Record<string, unknown>) => {
+    // The request page (v0.25): capacity requests in the follow-ups project, labelled or written by the person, with their comments.
+    if (/query ArchCapacityRequests/.test(query)) {
+      const p = proj(String(vars.project ?? ''));
+      if (!p) return { data: { project: null } };
+      const node = (i: GlIssue) => ({
+        iid: String(i.iid),
+        title: i.title,
+        webUrl: i.web_url,
+        state: i.state,
+        createdAt: i.created_at,
+        description: i.description,
+        author: { username: i.author.username, name: i.author.name },
+        labels: { nodes: i.labels.map((title) => ({ title })) },
+        notes: {
+          nodes: [...(db.notes[`${p.id}:${i.iid}`] ?? [])]
+            .reverse()
+            .map((n) => ({ body: n.body, system: n.system, createdAt: n.created_at, author: { username: n.author.username, name: n.author.name } })),
+        },
+      });
+      const all = db.issues.filter((i) => i.project_id === p.id).sort((a, b) => b.created_at.localeCompare(a.created_at));
+      return {
+        data: {
+          project: {
+            labelled: { nodes: all.filter((i) => i.labels.includes('capacity-request')).slice(0, 100).map(node) },
+            mine: { nodes: all.filter((i) => i.author.username === vars.me).slice(0, 100).map(node) },
+          },
+        },
+      };
+    }
     // Quarter Planning (v0.23): a note with quick actions on an epic, and reading an epic's labels back.
     const epicByGid = (gid: unknown) => (db.epics ?? []).find((e) => `gid://gitlab/WorkItem/${1000 + e.iid}` === gid);
     if (/mutation ArchEpicNote/.test(query)) {

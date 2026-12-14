@@ -100,15 +100,22 @@ export class GitLab {
     public baseUrl: string,
     private token: string,
     private fetchFn: FetchFn = (i, init) => fetch(i, init),
+    /** `oauth`: a token from "Sign in with GitLab" (request page, v0.25), sent as `Authorization: Bearer` */
+    private auth: 'pat' | 'oauth' = 'pat',
   ) {
     this.baseUrl = baseUrl.replace(/\/+$/, '');
+  }
+
+  /** A personal access token goes in `PRIVATE-TOKEN` (company proxies can drop `Authorization`, v0.19.1); an OAuth token can't. */
+  private get authHeader(): Record<string, string> {
+    return this.auth === 'oauth' ? { Authorization: `Bearer ${this.token}` } : { 'PRIVATE-TOKEN': this.token };
   }
 
   private async req<T>(method: string, path: string, body?: unknown, raw = false): Promise<{ data: T; headers: Headers }> {
     const res = await this.fetchFn(`${this.baseUrl}/api/v4${path}`, {
       method,
       headers: {
-        'PRIVATE-TOKEN': this.token,
+        ...this.authHeader,
         ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
       },
       body: body !== undefined ? JSON.stringify(body) : undefined,
@@ -158,7 +165,7 @@ export class GitLab {
       method: 'POST',
       // The same header as the REST calls: some company proxies drop or replace an Authorization header, and GraphQL
       // then answers as if nobody were signed in (private groups come back as null, with no error).
-      headers: { 'PRIVATE-TOKEN': this.token, 'Content-Type': 'application/json' },
+      headers: { ...this.authHeader, 'Content-Type': 'application/json' },
       body: JSON.stringify({ query, variables }),
       });
     } catch (e) {
@@ -361,7 +368,7 @@ export class GitLab {
     const path = `/projects/${GitLab.pid(project)}/uploads`;
     const res = await this.fetchFn(`${this.baseUrl}/api/v4${path}`, {
       method: 'POST',
-      headers: { 'PRIVATE-TOKEN': this.token },
+      headers: this.authHeader,
       body: form,
     });
     if (!res.ok) throw new GitLabError(res.status, `POST ${path}: ${res.status} ${res.statusText}`);
@@ -371,7 +378,7 @@ export class GitLab {
   /** Downloads a project upload with the token (works for private projects; GitLab 17.4 or later). */
   async uploadedFile(project: string | number, secret: string, filename: string): Promise<Blob> {
     const path = `/projects/${GitLab.pid(project)}/uploads/${encodeURIComponent(secret)}/${encodeURIComponent(filename)}`;
-    const res = await this.fetchFn(`${this.baseUrl}/api/v4${path}`, { headers: { 'PRIVATE-TOKEN': this.token } });
+    const res = await this.fetchFn(`${this.baseUrl}/api/v4${path}`, { headers: this.authHeader });
     if (!res.ok) throw new GitLabError(res.status, `GET ${path}: ${res.status} ${res.statusText}`);
     return res.blob();
   }

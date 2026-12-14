@@ -679,25 +679,20 @@ export function answerNote(a: RequestAnswer, r: CapacityRequest, message: string
 
 // ---------- early requests: before a team has an issue (v0.22) ----------
 
-/** Label of an early request in the follow-ups project (set by the template's quick action). */
+/** Label of a capacity request in the follow-ups project (set by the request page; v0.22 issue template). */
 export const EARLY_REQUEST_LABEL = 'capacity-request';
-export const EARLY_TEMPLATE_PATH = '.gitlab/issue_templates/Capacity request.md';
-export const EARLY_TEMPLATE_NAME = 'Capacity request';
+/**
+ * First line of a request written by the request page (v0.25). Arch also knows a request by it, because GitLab drops
+ * the label when the person asking has only the Guest role in the follow-ups project.
+ */
+export const REQUEST_FORM_MARKER = '<!-- arch:capacity-request -->';
+export const REQUEST_PRIORITIES = ['Nice to have', 'Important', 'Blocking'] as const;
+export type RequestPriority = (typeof REQUEST_PRIORITIES)[number];
 
-/** The issue template teams fill in. Arch reads the lines before "## What you need". */
-export const EARLY_TEMPLATE = `<!-- Capacity request for the architecture team. Fill in the lines after the colons: Arch reads them. -->
-Team: (your team)
-Quarter: (e.g. 27Q3)
-Days: (roughly how many days, e.g. 10)
-Who: (a domain, e.g. Java, or @someone)
-Link: (your epic or roadmap item, if there is one)
-
-## What you need
-
-(What should we do, and by when? Who is your contact?)
-
-/label ~"${EARLY_REQUEST_LABEL}"
-`;
+/** A capacity request: labelled `capacity-request`, or written by the request page (its marker). */
+export function isCapacityRequest(i: { labels: string[]; description: string | null }): boolean {
+  return i.labels.includes(EARLY_REQUEST_LABEL) || (i.description ?? '').trimStart().startsWith(REQUEST_FORM_MARKER);
+}
 
 export interface EarlyForm {
   team?: string;
@@ -707,6 +702,9 @@ export interface EarlyForm {
   /** Domain ids from topics.yml */
   domains: string[];
   link?: string;
+  /** "Needed by" date (YYYY-MM-DD), from the request page (v0.25) */
+  neededBy?: string;
+  priority?: RequestPriority;
   /** What is missing or not understood, for the person answering */
   problems: string[];
 }
@@ -716,9 +714,9 @@ export function parseEarlyForm(desc: string, topics: { id: string; name: string 
   const f: Record<string, string> = {};
   for (const line of desc.split('\n')) {
     if (/^##\s/.test(line)) break;
-    const m = line.match(/^\s*(?:[-*]\s*)?(?:\*\*)?(team|quarter|increment|days|who|link)(?:\*\*)?\s*:\s*(?:\*\*)?\s*(.*)$/i);
+    const m = line.match(/^\s*(?:[-*]\s*)?(?:\*\*)?(team|quarter|increment|days|who|link|needed by|priority)(?:\*\*)?\s*:\s*(?:\*\*)?\s*(.*)$/i);
     if (!m) continue;
-    const k = m[1].toLowerCase() === 'increment' ? 'quarter' : m[1].toLowerCase();
+    const k = m[1].toLowerCase() === 'increment' ? 'quarter' : m[1].toLowerCase().replace(/\s+/g, ' ');
     const v = m[2].replace(/^\(.*\)$/, '').trim();
     if (v && !(k in f)) f[k] = v;
   }
@@ -750,6 +748,14 @@ export function parseEarlyForm(desc: string, topics: { id: string; name: string 
     }
   }
   if (f.link) out.link = f.link;
+  if (f['needed by']) {
+    if (/^\d{4}-\d{2}-\d{2}$/.test(f['needed by'])) out.neededBy = f['needed by'];
+    else out.problems.push(`needed by "${f['needed by']}" isn't a date like 2027-02-15`);
+  }
+  if (f.priority) {
+    const pr = REQUEST_PRIORITIES.find((x) => x.toLowerCase() === f.priority.toLowerCase());
+    if (pr) out.priority = pr;
+  }
   if (out.increment && out.increment < incrementOf(today)) out.problems.push(`${out.increment} is over`);
   return out;
 }
@@ -773,7 +779,7 @@ export function earlyRequests(
   today: string,
 ): EarlyRequest[] {
   return issues
-    .filter((i) => i.state === 'opened' && i.labels.includes(EARLY_REQUEST_LABEL))
+    .filter((i) => i.state === 'opened' && isCapacityRequest(i))
     .map((i) => {
       const form = parseEarlyForm(i.description ?? '', topics, today);
       const smes = form.domains.map((d) => topics.find((t) => t.id === d)?.sme).filter((u): u is string => !!u);
@@ -811,6 +817,138 @@ export function earlyAnswerText(a: RequestAnswer, r: EarlyRequest): string {
   if (a === 'planning') return `We'll look at this at the next Quarter Planning and come back to you.`;
   return `The architecture team can't take this on in ${inc}: `;
 }
+
+// ---------- the request page (v0.25): one form for every capacity request ----------
+
+/** What a team fills in on the request page. */
+export interface RequestInput {
+  title: string;
+  team: string;
+  increment: Increment;
+  days: number;
+  /** Domain names (as topics.yml spells them) */
+  domains: string[];
+  /** Usernames, without @ */
+  users: string[];
+  link?: string;
+  neededBy?: string;
+  priority?: RequestPriority;
+  details: string;
+}
+
+/** What is still missing before the request can be sent (empty = ready). */
+export function requestInputProblems(r: RequestInput): string[] {
+  const out: string[] = [];
+  if (!r.title.trim()) out.push('what you need');
+  if (!r.team.trim()) out.push('your team');
+  if (!isIncrement(r.increment)) out.push('the quarter');
+  if (!(r.days > 0)) out.push('roughly how many days');
+  if (!r.domains.length && !r.users.length) out.push('an expertise or someone specific');
+  if (r.neededBy && !/^\d{4}-\d{2}-\d{2}$/.test(r.neededBy)) out.push('a date like 2027-02-15 for "needed by"');
+  return out;
+}
+
+const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim();
+
+/** The issue description the request page writes: the marker, the lines Arch reads (`parseEarlyForm`), then the details. */
+export function requestDescription(r: RequestInput): string {
+  const who = [...r.domains.map(oneLine), ...r.users.map((u) => '@' + u.replace(/^@/, ''))].join(', ');
+  // A list with bold names, so GitLab shows one field per line (plain lines would run together into one paragraph).
+  const field = (name: string, value: string | number) => `- **${name}:** ${value}`;
+  const lines = [
+    REQUEST_FORM_MARKER,
+    field('Team', oneLine(r.team)),
+    field('Quarter', r.increment),
+    field('Days', r.days > 0 ? r.days : ''),
+    field('Who', who),
+    ...(r.link?.trim() ? [field('Link', oneLine(r.link))] : []),
+    ...(r.neededBy ? [field('Needed by', r.neededBy)] : []),
+    ...(r.priority ? [field('Priority', r.priority)] : []),
+    '',
+    '## What you need',
+    '',
+    r.details.trim() || '_No details given._',
+    '',
+  ];
+  return lines.join('\n');
+}
+
+/** The quarters a team can ask for: this one and the next four. */
+export function requestQuarters(today: string): Increment[] {
+  return [0, 1, 2, 3, 4].map((n) => shiftIncrement(incrementOf(today), n));
+}
+
+/** The architecture team's latest answer on a request, as the team sees it on the request page. */
+export interface RequestReply {
+  answer?: RequestAnswer;
+  closed: boolean;
+  /** The answer's comment, without its marker and quick actions */
+  message?: string;
+  by?: string;
+  byName?: string;
+  at?: string;
+}
+
+export function requestReply(
+  i: { labels: string[]; state: string },
+  notes: { body: string; created_at: string; author: { username: string; name?: string }; system?: boolean }[],
+): RequestReply {
+  const answered = notes
+    .filter((n) => !n.system && /^<!-- arch:request=\w+ -->/.test(n.body))
+    .sort((a, b) => a.created_at.localeCompare(b.created_at))
+    .pop();
+  const out: RequestReply = { answer: requestAnswer(i.labels), closed: i.state !== 'opened' };
+  if (answered) {
+    out.message = answered.body
+      .replace(/^<!-- arch:request=\w+ -->\n?/, '')
+      .split('\n')
+      .filter((l) => !/^\/(un)?assign\b/.test(l.trim()))
+      .join('\n')
+      .trim();
+    out.by = answered.author.username;
+    if (answered.author.name) out.byName = answered.author.name;
+    out.at = answered.created_at.slice(0, 10);
+  }
+  return out;
+}
+
+/** Where a request stands, for the team: answered (one of the three), closed without an answer, or waiting. */
+export type ReplyState = RequestAnswer | 'closed' | 'waiting';
+
+export function replyState(r: RequestReply): ReplyState {
+  if (r.answer) return r.answer;
+  return r.closed ? 'closed' : 'waiting';
+}
+
+export const REPLY_STATE_LABEL: Record<ReplyState, string> = {
+  waiting: 'Waiting for an answer',
+  accepted: 'Accepted',
+  planning: 'At Quarter Planning',
+  declined: 'Declined',
+  closed: 'Closed',
+};
+
+/**
+ * The request page's one read (GraphQL): the requests labelled `capacity-request`, and the ones the signed-in person
+ * wrote (the label may be missing for a Guest), each with its comments.
+ */
+export const REQUESTS_QUERY = `query ArchCapacityRequests($project: ID!, $me: String!) {
+  project(fullPath: $project) {
+    labelled: issues(labelName: ["${EARLY_REQUEST_LABEL}"], sort: CREATED_DESC, first: 100) { nodes { ...ArchRequest } }
+    mine: issues(authorUsername: $me, sort: CREATED_DESC, first: 100) { nodes { ...ArchRequest } }
+  }
+}
+fragment ArchRequest on Issue {
+  iid
+  title
+  webUrl
+  state
+  createdAt
+  description
+  author { username name }
+  labels { nodes { title } }
+  notes(first: 50) { nodes { body system createdAt author { username name } } }
+}`;
 
 // ---------- GitLab GraphQL (work items API: epics and their child issues) ----------
 

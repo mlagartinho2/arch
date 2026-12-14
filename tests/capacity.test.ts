@@ -5,8 +5,6 @@ import { DEMO_TOPICS_YML, createFakeGitLab, seedDb } from '../src/lib/demo';
 import { demoSettings } from '../src/lib/settings';
 import { parseTopicsYaml, topicsPeople } from '../src/lib/topics';
 import {
-  EARLY_TEMPLATE,
-  EARLY_TEMPLATE_PATH,
   earlyImpact,
   earlyRequests,
   parseEarlyForm,
@@ -442,8 +440,8 @@ describe('early requests: before a team has an issue', () => {
       link: 'https://x/epics/4',
       problems: [],
     });
-    // The untouched template: every placeholder counts as empty.
-    expect(parseEarlyForm(EARLY_TEMPLATE, topics, today).problems).toEqual(['no team', 'no quarter', 'no days']);
+    // The untouched v0.22 template: every placeholder counts as empty.
+    expect(parseEarlyForm('Team: (your team)\nQuarter: (e.g. 27Q3)\nDays: (roughly how many days, e.g. 10)\nWho: (a domain, e.g. Java, or @someone)\n\n## What you need\n', topics, today).problems).toEqual(['no team', 'no quarter', 'no days']);
     expect(parseEarlyForm('Team: Cards\nQuarter: soon\nDays: a few\nWho: Mobile', topics, today).problems).toEqual([
       'quarter "soon" isn\'t like 27Q3',
       'days "a few" isn\'t a number',
@@ -484,7 +482,7 @@ describe('early requests: before a team has an issue', () => {
     ]);
   });
 
-  it('comes with the follow-ups issues, proposes the template in a merge request, and answers on the issue', async () => {
+  it('comes with the follow-ups issues and answers on the issue', async () => {
     const fake = createFakeGitLab(seedDb(today));
     const svc = new Service(new GitLab('https://gitlab.demo.local', 't', fake.fetch), demoSettings);
     await svc.init();
@@ -495,13 +493,6 @@ describe('early requests: before a team has an issue', () => {
       'Security architecture for the open banking API',
       'Help with the mobile app architecture',
     ]);
-
-    expect(await svc.hasEarlyTemplate()).toBe(false);
-    const mr = await svc.proposeEarlyTemplate();
-    expect(mr).toMatch(/\/merge_requests\/\d+$/);
-    expect(await svc.proposeEarlyTemplate()).toBe(mr); // the open one is reused
-    expect(await svc.gl.rawFile(svc.project.id, EARLY_TEMPLATE_PATH, 'arch/capacity-request-template')).toBe(EARLY_TEMPLATE);
-    expect((await svc.gl.labels(svc.project.id)).map((l) => l.name)).toContain('capacity-request');
 
     const [llm, sec] = list();
     await svc.answerEarly(llm, 'accepted', 'Yes.');

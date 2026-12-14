@@ -1,4 +1,5 @@
-/* Capacity planner, step 3 (v0.21): other teams' requests for our capacity, answered on their issues. */
+/* Capacity planner, step 3 (v0.21): other teams' requests for our capacity. Since v0.25 they come from the request
+   page (request.html); assignments on teams' issues without a request are folded below them. */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ANSWER_LABEL,
@@ -7,7 +8,6 @@ import {
   earlyAnswerText,
   earlyImpact,
   earlyRequests,
-  EARLY_TEMPLATE_NAME,
   fmtDays,
   incrementOf,
   incrementWindow,
@@ -54,6 +54,7 @@ function Requests({ cfg }: { cfg: CapacityConfig }) {
     answered: earlyMine.filter((r) => r.answer === 'accepted'),
   };
   const [busy, setBusy] = useState(false);
+  const [assignedOpen, setAssignedOpen] = useState(false);
   const all = useMemo(() => (plan.load ? capacityRequests(cfg, plan.load.issues, cur) : []), [cfg, plan.load, cur, tick]);
   const mine = all.filter((r) => !who || r.people.includes(who));
   const byTab: Record<Tab, CapacityRequest[]> = {
@@ -121,7 +122,7 @@ function Requests({ cfg }: { cfg: CapacityConfig }) {
     <div id="requests">
       <div className="topics-head">
         <span className="muted">
-          Other teams' issues assigned to one of us, from {cur} on. Answers go to the team's issue as a label and a comment.
+          Requests from the request page. Answers go to the request as a label and a comment; the team sees them on the request page and in GitLab.
         </span>
         <div className="seg" role="group" aria-label="Requests">
           {(['open', 'planning', 'answered'] as Tab[]).map((t) => (
@@ -136,7 +137,7 @@ function Requests({ cfg }: { cfg: CapacityConfig }) {
                 setPicked(new Set());
               }}
             >
-              {t === 'open' ? 'To answer' : t === 'planning' ? 'Quarter Planning' : 'Accepted'} <span className="count">{byTab[t].length + earlyByTab[t].length}</span>
+              {t === 'open' ? 'To answer' : t === 'planning' ? 'Quarter Planning' : 'Accepted'} <span className="count">{earlyByTab[t].length}</span>
             </button>
           ))}
         </div>
@@ -148,22 +149,37 @@ function Requests({ cfg }: { cfg: CapacityConfig }) {
             </option>
           ))}
         </select>
-        {pickable && (
-          <button type="button" className="primary sm" id="req-accept-picked" disabled={!picked.size || busy} onClick={acceptPicked}>
-            Accept {picked.size || ''} selected
-          </button>
-        )}
       </div>
       <Problems plan={plan} />
-      <EarlyTemplate />
-      {earlyByTab[tab].length > 0 && (
+      <RequestPageBanner />
+      {earlyByTab[tab].length > 0 ? (
         <section className="req-group" id="early-requests">
-          <h4>Early requests · no team issue yet · {earlyByTab[tab].length}</h4>
+          <h4>From the request page · {earlyByTab[tab].length}</h4>
           {earlyByTab[tab].map((r) => (
             <EarlyRow key={r.iid} r={r} cfg={cfg} all={plan.load?.issues ?? []} busy={busy} onAnswer={(a, anchor) => setAskEarly({ r, a, anchor })} />
           ))}
         </section>
+      ) : (
+        <div className="empty-inline muted" id="req-empty">
+          {tab === 'open' ? 'No request waits for an answer.' : tab === 'planning' ? 'Nothing kept for Quarter Planning.' : 'No accepted requests yet.'}
+        </div>
       )}
+      <details className="req-assigned" id="req-assigned" open={assignedOpen} onToggle={(e) => setAssignedOpen(e.currentTarget.open)}>
+        <summary>
+          <b>Assigned to us without a request</b>
+          {plan.load ? <span className="count">{list.length}</span> : null}
+          <span className="muted small">
+            {' '}
+            Other teams' issues under their epics with one of us among the assignees. They count on Team load as before; answer them here if needed.
+          </span>
+        </summary>
+        {pickable && list.length > 0 && (
+          <div className="req-assigned-acts">
+            <button type="button" className="primary sm" id="req-accept-picked" disabled={!picked.size || busy} onClick={acceptPicked}>
+              Accept {picked.size || ''} selected
+            </button>
+          </div>
+        )}
       {!plan.load ? (
         !plan.error && (
           <div className="loading-inline">
@@ -171,15 +187,9 @@ function Requests({ cfg }: { cfg: CapacityConfig }) {
           </div>
         )
       ) : !list.length ? (
-        earlyByTab[tab].length ? null : (
-        <div className="empty-inline muted" id="req-empty">
-          {tab === 'open'
-            ? 'No request waits for an answer. A team asks by assigning one of you on an issue under one of its epics.'
-            : tab === 'planning'
-              ? 'Nothing kept for Quarter Planning.'
-              : 'No accepted requests yet.'}
+        <div className="empty-inline muted" id="req-assigned-empty">
+          {tab === 'open' ? 'None waits for an answer.' : tab === 'planning' ? 'None kept for Quarter Planning.' : 'None accepted.'}
         </div>
-        )
       ) : (
         groups.map((inc) => {
           const rs = list.filter((r) => r.issue.epic.increment === inc);
@@ -224,11 +234,12 @@ function Requests({ cfg }: { cfg: CapacityConfig }) {
           );
         })
       )}
+      </details>
       <p className="muted small">
-        A request is an open issue under another team's epic with one of the people in topics.yml among its assignees. <b>Accept</b> and{' '}
-        <b>Quarter Planning</b> keep the assignment; <b>Decline</b> takes our people off the issue. Each answer sets the label{' '}
-        <code>arch::accepted</code>, <code>arch::planning</code> or <code>arch::declined</code> on the issue (one per issue) and posts your message
-        as a comment, so the team sees it in GitLab.
+        Teams ask on the request page, which writes an issue in {svc.project.path_with_namespace}. Each answer sets the label{' '}
+        <code>arch::accepted</code>, <code>arch::planning</code> or <code>arch::declined</code> on it and posts your message as a comment, so the
+        team sees it on the request page and in GitLab; a decline also closes it. For an issue assigned to us without a request,{' '}
+        <b>Decline</b> also takes our people off it.
       </p>
       {ask && (
         <Popover anchor={ask.anchor} onClose={() => setAsk(null)} wide>
@@ -401,74 +412,37 @@ export function AnswerBox({
   );
 }
 
-/** The Capacity request template: propose it (merge request) when the follow-ups project lacks it, else link to it. */
-function EarlyTemplate() {
-  const { svc, toast } = useApp();
-  const [state, setState] = useState<{ has?: boolean; mr?: string; busy?: boolean; error?: string }>({});
-  useEffect(() => {
-    let live = true;
-    svc.hasEarlyTemplate().then(
-      (has) => live && setState({ has }),
-      (e) => live && setState({ error: (e as Error).message }),
-    );
-    return () => {
-      live = false;
-    };
-  }, [svc]);
-  const newUrl = `${svc.project.web_url}/-/issues/new?issuable_template=${encodeURIComponent(EARLY_TEMPLATE_NAME)}`;
-  if (state.error || state.has === undefined) return null;
-  if (state.has)
-    return (
-      <div className="banner inline req-template" id="early-template">
-        <span>
-          Teams that need you before they have an issue ask with the <b>{EARLY_TEMPLATE_NAME}</b> template:{' '}
-          <a href={newUrl} target="_blank" rel="noreferrer">
-            New capacity request ↗
-          </a>
-        </span>
+/** The request page's address: next to Arch's own page (request.html, v0.25). */
+export const requestPageUrl = () => new URL('request.html', location.href.split('#')[0]).href;
+
+/** Where teams ask: the request page's link to share, and a way to file a request for a team. */
+function RequestPageBanner() {
+  const { toast } = useApp();
+  const url = requestPageUrl();
+  return (
+    <div className="banner inline req-template" id="request-page">
+      <span>
+        Teams ask for capacity on the request page:{' '}
+        <a href={url} target="_blank" rel="noreferrer" id="request-page-link">
+          {url.replace(/^https?:\/\//, '')} ↗
+        </a>
+      </span>
+      <span className="req-template-acts">
         <button
           type="button"
           className="ghost sm"
+          id="request-page-copy"
           onClick={async () => {
-            await navigator.clipboard.writeText(newUrl);
+            await navigator.clipboard.writeText(url);
             toast('Link copied: share it with the teams');
           }}
         >
           Copy link for teams
         </button>
-      </div>
-    );
-  return (
-    <div className="banner inline req-template" id="early-template">
-      <span>
-        Teams that need you before they have an issue can ask with an issue template in {svc.project.path_with_namespace}.{' '}
-        {state.mr && (
-          <a href={state.mr} target="_blank" rel="noreferrer" id="early-template-mr">
-            Review the merge request ↗
-          </a>
-        )}
+        <a className="primary sm req-link-btn" href={url} target="_blank" rel="noreferrer" id="request-for-team">
+          + Request for a team
+        </a>
       </span>
-      {!state.mr && (
-        <button
-          type="button"
-          className="ghost sm"
-          id="early-template-add"
-          disabled={state.busy}
-          onClick={async () => {
-            setState((s) => ({ ...s, busy: true }));
-            try {
-              const mr = await svc.proposeEarlyTemplate();
-              setState({ has: false, mr });
-              toast('Template proposed in a merge request');
-            } catch (e) {
-              setState({ has: false });
-              toast((e as Error).message, 'err');
-            }
-          }}
-        >
-          {state.busy ? 'Proposing…' : 'Propose the template'}
-        </button>
-      )}
     </div>
   );
 }
@@ -500,12 +474,14 @@ function EarlyRow({
             {r.title}
           </a>
           {f.increment && <span className="cap-tag inc">{f.increment}</span>}
+          {f.priority && <span className={`cap-tag prio ${f.priority === 'Blocking' ? 'blocking' : ''}`}>{f.priority}</span>}
         </div>
         <div className="muted small">
           #{r.iid} by {person(r.author).name} on {r.created}
           {f.days !== undefined && <> · {fmtDays(f.days)} asked</>}
           {domains.length > 0 && <> · {domains.join(', ')}</>}
           {f.link && <> · {/^https?:\/\//.test(f.link) ? <a href={f.link} target="_blank" rel="noreferrer">link</a> : f.link}</>}
+          {f.neededBy && <> · needed by {f.neededBy}</>}
         </div>
         {f.problems.length > 0 && (
           <div className="req-problems small" title="Ask the team to fix the issue's lines">

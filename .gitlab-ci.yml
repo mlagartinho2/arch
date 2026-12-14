@@ -1,5 +1,6 @@
 # GitLab CI/CD for Arch: unit tests, the CI wiki-sync build and the browser tests,
-# on merge requests and on every branch push (one pipeline per push, not two).
+# on merge requests and on every branch push (one pipeline per push, not two);
+# on the default branch, Arch and the request page are published with GitLab Pages.
 #
 # Needs a runner with the Docker executor. If your runners can't pull from Docker Hub or
 # mcr.microsoft.com, point the two images at your registry's mirror (see docs/SPEC.md §10).
@@ -11,7 +12,7 @@ workflow:
       when: never
     - if: $CI_COMMIT_BRANCH
 
-stages: [test]
+stages: [test, deploy]
 
 default:
   image: node:22
@@ -45,3 +46,16 @@ e2e:
     paths: [test-results/]
     reports:
       junit: test-results/e2e-junit.xml
+
+# Arch and the request page (request.html) on GitLab Pages, from the default branch.
+# The VITE_ARCH_* CI/CD variables tell the request page where to write (README, "Publish Arch and the request page").
+pages:
+  stage: deploy
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  script:
+    - npm run build
+    # Pages serves the folder called public; the repository's public/ only holds files Vite already copied to dist/.
+    - rm -rf public && mv dist public
+  artifacts:
+    paths: [public]
