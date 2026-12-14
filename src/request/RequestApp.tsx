@@ -469,16 +469,16 @@ function RequestFormFor({ svc, today, onSent, allowed }: { svc: RequestService; 
           </div>
         </div>
         <div className="field-row">
-          <label style={{ maxWidth: 200 }}>
+          <label className="rq-short">
             Roughly how many days
-            <input id="rq-days" inputMode="decimal" value={d.days} onChange={(e) => set('days', e.target.value)} placeholder="e.g. 10" />
+            <input id="rq-days" className="rq-days" inputMode="decimal" maxLength={5} value={d.days} onChange={(e) => set('days', e.target.value)} placeholder="10" />
             <span className="rq-hint">Person-days; a guess is fine</span>
           </label>
-          <label className="grow">
+          <label className="rq-short">
             <span>
               Needed by <span className="rq-opt">optional</span>
             </span>
-            <input id="rq-needed" type="date" value={d.neededBy} onChange={(e) => set('neededBy', e.target.value)} />
+            <input id="rq-needed" className="rq-date" type="date" value={d.neededBy} onChange={(e) => set('neededBy', e.target.value)} />
           </label>
           <div className="rq-field grow">
             <span className="rq-label">
