@@ -1222,3 +1222,11 @@ a.req-link-btn { border-radius: 6px; padding: 5px 10px; font-size: 13px; text-de
 .req-assigned > summary .count { font-size: 11px; background: var(--line-2); border-radius: 999px; padding: 0 7px; }
 .req-assigned[open] > summary { margin-bottom: 8px; }
 .req-assigned-acts { display: flex; justify-content: flex-end; }
+.rq-fixed { padding: 7px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--sunken); font-weight: 400; font-size: 14px; color: var(--ink); }
+.rq-requesters { margin: 0; padding-left: 18px; line-height: 1.6; }
+.rq-short { flex: none; }
+.rq-short input.rq-days { width: calc(3ch + 22px); }
+.rq-short input.rq-date { width: calc(10ch + 52px); }
+.rq-person { display: inline-flex; align-items: center; gap: 4px; padding-right: 4px; }
+.rq-person button { border: 0; padding: 0 5px; color: inherit; background: none; font-size: 14px; line-height: 1; }
+#rq-users-add { font-size: 13px; padding: 4px 8px; border-radius: 999px; }

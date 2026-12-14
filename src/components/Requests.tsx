@@ -21,6 +21,7 @@ import { MarkdownEditor, type EditorHandle } from '../editor/MarkdownEditor';
 import { FormatTools, MOD, Popover } from '../editor/parts';
 import { mentionsIn, useEditorData, useUnknownUsers } from './editorData';
 import { useApp } from './ctx';
+import { requesterProblem } from '../lib/topics';
 import { NoCapacity, Pct, Problems, StatusTag, TeamTag, incTitle, usePerson, usePlan } from './Planning';
 import { Avatar } from './ui';
 
@@ -465,6 +466,9 @@ function EarlyRow({
   const impact = earlyImpact(cfg, r, all);
   const f = r.form;
   const domains = f.domains.map((d) => svc.topics.topics.find((t) => t.id === d)?.name ?? d);
+  // topics.yml says who may ask for each team (v0.25.1): flag a request from anyone else.
+  const notRequester = requesterProblem(svc.topics, r.author, f.team);
+  const problems = notRequester ? [...f.problems, notRequester] : f.problems;
   return (
     <div className="req-row early" data-early={r.iid} data-issue={r.title}>
       <div className="req-main">
@@ -483,9 +487,9 @@ function EarlyRow({
           {f.link && <> · {/^https?:\/\//.test(f.link) ? <a href={f.link} target="_blank" rel="noreferrer">link</a> : f.link}</>}
           {f.neededBy && <> · needed by {f.neededBy}</>}
         </div>
-        {f.problems.length > 0 && (
+        {problems.length > 0 && (
           <div className="req-problems small" title="Ask the team to fix the issue's lines">
-            ⚠ {f.problems.join(' · ')}
+            ⚠ {problems.join(' · ')}
           </div>
         )}
       </div>
