@@ -853,15 +853,17 @@ const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim();
 /** The issue description the request page writes: the marker, the lines Arch reads (`parseEarlyForm`), then the details. */
 export function requestDescription(r: RequestInput): string {
   const who = [...r.domains.map(oneLine), ...r.users.map((u) => '@' + u.replace(/^@/, ''))].join(', ');
+  // A list with bold names, so GitLab shows one field per line (plain lines would run together into one paragraph).
+  const field = (name: string, value: string | number) => `- **${name}:** ${value}`;
   const lines = [
     REQUEST_FORM_MARKER,
-    `Team: ${oneLine(r.team)}`,
-    `Quarter: ${r.increment}`,
-    `Days: ${r.days > 0 ? r.days : ''}`,
-    `Who: ${who}`,
-    ...(r.link?.trim() ? [`Link: ${oneLine(r.link)}`] : []),
-    ...(r.neededBy ? [`Needed by: ${r.neededBy}`] : []),
-    ...(r.priority ? [`Priority: ${r.priority}`] : []),
+    field('Team', oneLine(r.team)),
+    field('Quarter', r.increment),
+    field('Days', r.days > 0 ? r.days : ''),
+    field('Who', who),
+    ...(r.link?.trim() ? [field('Link', oneLine(r.link))] : []),
+    ...(r.neededBy ? [field('Needed by', r.neededBy)] : []),
+    ...(r.priority ? [field('Priority', r.priority)] : []),
     '',
     '## What you need',
     '',

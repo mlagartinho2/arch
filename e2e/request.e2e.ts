@@ -21,8 +21,8 @@ test.describe('request page', () => {
     await page.locator('#rq-priority').getByRole('button', { name: 'Blocking' }).click();
     await page.locator('#rq-needed').fill('2027-05-31');
     await typeAtEnd(page, 'rq-details', 'We need a review before the build starts.');
-    await expect(page.locator('#rq-preview')).toContainText('Who: AI');
-    await expect(page.locator('#rq-preview')).toContainText('Quarter: 27Q2');
+    await expect(page.locator('#rq-preview')).toContainText('Who:** AI');
+    await expect(page.locator('#rq-preview')).toContainText('Quarter:** 27Q2');
     await page.locator('#rq-send').click();
 
     await expect(page).toHaveURL(/request\.html#\/mine$/);

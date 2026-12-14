@@ -42,13 +42,13 @@ describe('the request form', () => {
     const d = requestDescription(input);
     expect(d.split('\n').slice(0, 9)).toEqual([
       REQUEST_FORM_MARKER,
-      'Team: Data',
-      'Quarter: 27Q1',
-      'Days: 10',
-      'Who: AI, Vulnerabilities, @priya.nair',
-      'Link: platform/crew-data&14',
-      'Needed by: 2027-02-15',
-      'Priority: Important',
+      '- **Team:** Data',
+      '- **Quarter:** 27Q1',
+      '- **Days:** 10',
+      '- **Who:** AI, Vulnerabilities, @priya.nair',
+      '- **Link:** platform/crew-data&14',
+      '- **Needed by:** 2027-02-15',
+      '- **Priority:** Important',
       '',
     ]);
     expect(d).toContain('## What you need\n\nThree vendors.\n\nContact: Sofia.');
@@ -66,7 +66,7 @@ describe('the request form', () => {
     // Optional lines are left out; a line break in a field can't start a new line.
     const short = requestDescription({ ...input, team: 'Data\nQuarter: 20Q1', link: '', neededBy: undefined, priority: undefined, details: '' });
     expect(short).not.toContain('Link:');
-    expect(short).toContain('Team: Data Quarter: 20Q1\nQuarter: 27Q1');
+    expect(short).toContain('- **Team:** Data Quarter: 20Q1\n- **Quarter:** 27Q1');
     expect(short).toContain('_No details given._');
   });
 
