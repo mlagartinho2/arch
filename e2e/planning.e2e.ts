@@ -175,4 +175,37 @@ test.describe('capacity planner', () => {
     await page.locator('#qp-commit').click();
     await expect(page.locator('#qp-committed a')).toHaveAttribute('href', /merge_requests\/\d+$/);
   });
+  test('absences: shown on team load, imported from a CSV export', async ({ page }) => {
+    await page.goto('/#/load/27Q1');
+    const anna = page.locator('#team-load tr[data-person="anna.keller"]');
+    await expect(anna).toContainText('5d away');
+    await expect(anna).toContainText('38.5d'); // (60 - 5) less the 30% reserve
+
+    await page.locator('#absence-open').click();
+    const csv = [
+      'User,Name,Type,Start,Half,End,Half,Days,Comment',
+      'Jonas Weber,,Vacation,01/11/2027,,01/15/2027,,5,Family',
+      'jonas.weber,,Doctor,02/02/2027,X,,,,',
+      'nobody,,Vacation,01/11/2027,,01/15/2027,,,',
+      'jonas.weber,,Vacation,2027-03-01,,03/02/2027,,,',
+    ].join('\n');
+    await page.locator('#absence-file').evaluate((el: HTMLInputElement, text) => {
+      const dt = new DataTransfer();
+      dt.items.add(new File([text], 'absences.csv', { type: 'text/csv' }));
+      el.files = dt.files;
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+    }, csv);
+    await expect(page.locator('#absence-summary')).toContainText('2 absences for 1 person');
+    await expect(page.locator('#absence-problems')).toContainText('Line 5');
+    await expect(page.locator('#absence-unknown')).toContainText('nobody (1)');
+    await expect(page.locator('#absence-import tr[data-person="jonas.weber"] td[data-inc="27Q1"]')).toHaveText('5.5d');
+    await page.locator('#absence-save').click();
+    await expect(page.locator('#absence-import')).toHaveCount(0);
+    await expect(page.locator('#team-load tr[data-person="jonas.weber"]')).toContainText('5.5d away');
+    await expect(anna).toContainText('5d away'); // others keep theirs
+
+    await page.locator('#team-load tr[data-person="jonas.weber"] a.who').click();
+    await expect(page.locator('#person-absences li')).toHaveCount(2);
+    await expect(page.locator('#person-absences')).toContainText('Family');
+  });
 });

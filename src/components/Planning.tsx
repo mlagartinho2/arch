@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   HEALTH_LABEL,
+  absencesIn,
   STATUSES,
   STATUS_LABEL,
   capacityOverview,
@@ -35,6 +36,7 @@ import type { PlanLoad } from '../lib/service';
 import { useApp } from './ctx';
 import { useHash } from './Topics';
 import { Avatar, Empty } from './ui';
+import { AbsenceImportPanel, AbsenceList } from './Absences';
 
 // ---------- data ----------
 
@@ -166,7 +168,7 @@ export function Problems({ plan }: { plan: { load?: PlanLoad; error?: string } }
   );
 }
 
-/** Booked days against what is available; the hatched part after the line is the reserve. */
+/** Booked days against what is available; the hatched part after the line is the reserve, then the days away. */
 export function LoadBar({ p, scale, small }: { p: PersonLoad; scale: number; small?: boolean }) {
   const w = (d: number) => `${scale > 0 ? (Math.max(d, 0) / scale) * 100 : 0}%`;
   const over = Math.max(p.booked - p.available, 0);
@@ -174,12 +176,13 @@ export function LoadBar({ p, scale, small }: { p: PersonLoad; scale: number; sma
   return (
     <div
       className={`cap-bar${small ? ' small' : ''}`}
-      title={`${fmtDays(p.booked)} of ${fmtDays(p.available)} available · our initiatives ${fmtDays(p.own)} · other teams ${fmtDays(p.team)} · reserve ${fmtDays(p.reserveDays)}`}
+      title={`${fmtDays(p.booked)} of ${fmtDays(p.available)} available · our initiatives ${fmtDays(p.own)} · other teams ${fmtDays(p.team)} · reserve ${fmtDays(p.reserveDays)}${p.absent ? ` · away ${fmtDays(p.absent)}` : ''}`}
     >
       <i className="own" style={{ width: w(Math.min(p.own, p.available)) }} />
       <i className="team" style={{ width: w(Math.min(team, Math.max(p.available - p.own, 0))) }} />
       {over > 0 && <i className="over" style={{ width: w(over) }} />}
       <span className="res" style={{ left: w(p.available), width: w(p.reserveDays) }} />
+      {p.absent > 0 && <span className="away" style={{ left: w(p.available + p.reserveDays), width: w(p.absent) }} />}
       <span className="cap-line" style={{ left: w(p.available) }} />
     </div>
   );
@@ -330,12 +333,13 @@ export function OverviewView() {
             <div
               className="ov-stack"
               role="img"
-              aria-label={`Our initiatives ${fmtDays(t.own)}, other teams ${fmtDays(t.team)}, reserve ${fmtDays(t.reserveDays)}, not yet planned ${fmtDays(ov.free)}`}
+              aria-label={`Our initiatives ${fmtDays(t.own)}, other teams ${fmtDays(t.team)}, reserve ${fmtDays(t.reserveDays)}, absences ${fmtDays(t.absent)}, not yet planned ${fmtDays(ov.free)}`}
             >
               {[
                 { k: 'own', n: t.own, l: 'our initiatives' },
                 { k: 'team', n: t.team, l: "other teams' deliverables" },
                 { k: 'res', n: t.reserveDays, l: 'reserve: rounds, reviews, standards, meetings' },
+                { k: 'away', n: t.absent, l: 'absences' },
                 { k: 'free', n: ov.free, l: 'not yet planned' },
                 { k: 'over', n: ov.overBy, l: 'over' },
               ]
@@ -487,7 +491,9 @@ function TeamLoadView({ cfg, scope }: { cfg: CapacityConfig; scope: Scope }) {
   const roles = useRoles();
   const key = scopeKey(scope, today);
   const label = scopeLabel(scope, today);
-  const plan = usePlan(scopeIncrements(scope, today));
+  const [bump, setBump] = useState(0);
+  const [importing, setImporting] = useState(false);
+  const plan = usePlan(scopeIncrements(scope, today), bump);
   const t = useMemo(() => (plan.load ? teamLoad(cfg, scope, plan.load.issues) : null), [cfg, key, plan.load]);
   const scale = t ? Math.max(...t.people.map((p) => Math.max(p.days, p.booked + p.reserveDays)), 1) : 1;
   const tracked = (i: PlanIssue) => i.status !== 'dropped' && i.assignees.some((a) => cfg.people.some((p) => p.username === a));
@@ -512,10 +518,14 @@ function TeamLoadView({ cfg, scope }: { cfg: CapacityConfig; scope: Scope }) {
           Architecture team · {cfg.people.length} people · {scope.incs.length === 1 && !scope.inProgress ? incTitle(scope.incs[0]) : label}
         </span>
         <ScopePicker scope={scope} base="load" />
+        <button type="button" className="ghost sm" id="absence-open" onClick={() => setImporting((v) => !v)}>
+          Import absences…
+        </button>
         <button type="button" className="ghost sm" onClick={copy} disabled={!t}>
           Copy as Markdown
         </button>
       </div>
+      {importing && <AbsenceImportPanel cfg={cfg} onClose={() => setImporting(false)} onSaved={() => setBump((n) => n + 1)} />}
       <Problems plan={plan} />
       {!t ? (
         !plan.error && <div className="loading-inline"><span className="spinner" /> Reading the epics of {label}…</div>
@@ -526,7 +536,10 @@ function TeamLoadView({ cfg, scope }: { cfg: CapacityConfig; scope: Scope }) {
               <b>
                 {t.pct}% <small>{fmtDays(t.booked)} of {fmtDays(t.available)}</small>
               </b>
-              <span>booked in {label}, after a reserve of {fmtDays(t.reserveDays)}</span>
+              <span>
+                booked in {label}, after a reserve of {fmtDays(t.reserveDays)}
+                {t.absent ? ` and ${fmtDays(t.absent)} of absences` : ''}
+              </span>
             </div>
             <div className={`stat ${t.over.length ? 'stat-alert' : ''}`} id="stat-over">
               <b>
@@ -567,7 +580,10 @@ function TeamLoadView({ cfg, scope }: { cfg: CapacityConfig; scope: Scope }) {
                     </a>
                     <div className="muted small">{roles(p.username) || '—'}</div>
                   </td>
-                  <td className="num">{fmtDays(p.available)}</td>
+                  <td className="num">
+                    {fmtDays(p.available)}
+                    {p.absent > 0 && <div className="muted small away-note">{fmtDays(p.absent)} away</div>}
+                  </td>
                   <td>
                     <LoadBar p={p} scale={scale} />
                   </td>
@@ -581,7 +597,7 @@ function TeamLoadView({ cfg, scope }: { cfg: CapacityConfig; scope: Scope }) {
               ))}
             </tbody>
           </table>
-          <Legend />
+          <Legend away={t.absent > 0} />
           <div className="cap-cols">
             <div className="tcard">
               <h4>Other teams we support · {fmtDays(t.team)}</h4>
@@ -624,7 +640,7 @@ function TeamLoadView({ cfg, scope }: { cfg: CapacityConfig; scope: Scope }) {
   );
 }
 
-function Legend() {
+function Legend({ away }: { away?: boolean }) {
   return (
     <div className="cap-legend muted small">
       <span>
@@ -643,6 +659,12 @@ function Legend() {
         <i className="sw res" />
         reserve for routine work
       </span>
+      {away && (
+        <span>
+          <i className="sw away" />
+          away (absences)
+        </span>
+      )}
     </div>
   );
 }
@@ -777,6 +799,12 @@ function PersonView({ cfg, username, scope }: { cfg: CapacityConfig; username: s
                     <dt>Reserve</dt>
                     <dd>{fmtDays(sel.reserveDays)}</dd>
                   </div>
+                  {sel.absent > 0 && (
+                    <div>
+                      <dt>Away</dt>
+                      <dd>{fmtDays(sel.absent)}</dd>
+                    </div>
+                  )}
                   <div>
                     <dt>Not yet planned</dt>
                     <dd>{fmtDays(Math.max(sel.available - sel.booked, 0))}</dd>
@@ -791,6 +819,7 @@ function PersonView({ cfg, username, scope }: { cfg: CapacityConfig; username: s
                     </div>
                   ))}
                 </dl>
+                <AbsenceList list={absencesIn(cfg.absences, username, scope.incs)} />
               </div>
             </div>
           )}

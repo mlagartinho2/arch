@@ -6,6 +6,7 @@ import { addToMeetingDescription, LABELS, LABEL_DEFS, labelDef, setMarker, toIte
 import { addDays, pushedDue, todayIso } from './dates';
 import { StandardsService } from './standardsService';
 import { handoverNote, moveEpicNote, planPath, planYaml, type PlanSnapshot } from './quarter';
+import { ABSENCES_PATH, absencesYaml, parseAbsencesYaml, type Absence } from './absences';
 import {
   checkLabel,
   formatExceptions,
@@ -231,6 +232,7 @@ export class Service {
    */
   async loadPlan(incs: Increment[], force = false): Promise<PlanLoad> {
     if (force) this.planCache.clear();
+    const absences = this.loadAbsences(force);
     const todo = incs.filter((i) => !this.planCache.has(i));
     if (todo.length) {
       const got = new Map<Increment, { issues: PlanIssue[]; problems: string[] }>(todo.map((i) => [i, { issues: [], problems: [] }]));
@@ -266,7 +268,75 @@ export class Service {
       }
       v.problems.forEach((p) => problems.add(p));
     }
+    (await absences).problems.forEach((p) => problems.add(p));
     return { increments: incs, issues, problems: [...problems], loadedAt: Date.now() };
+  }
+
+  /** Absences from `plans/absences.yml` (v0.24), read once (again with `force`) and set on the capacity config. */
+  absences: Absence[] = [];
+  private absencesRead?: Promise<{ problems: string[] }>;
+
+  loadAbsences(force = false): Promise<{ problems: string[] }> {
+    if (this.absencesRead && !force) return this.absencesRead;
+    this.absencesRead = (async () => {
+      let text: string | null = null;
+      try {
+        text = await this.gl.rawFile(this.project.id, ABSENCES_PATH, this.project.default_branch);
+      } catch (e) {
+        if (!(e instanceof GitLabError && e.status === 404)) {
+          this.absencesRead = undefined;
+          return { problems: [`Couldn't read ${ABSENCES_PATH}: ${(e as Error).message}`] };
+        }
+      }
+      const got = text === null ? { absences: [], problems: [] } : parseAbsencesYaml(text);
+      this.absences = got.absences;
+      if (this.topics.capacity) this.topics.capacity.absences = got.absences;
+      return { problems: got.problems };
+    })();
+    return this.absencesRead;
+  }
+
+  /**
+   * Saves the absences to `plans/absences.yml` in the follow-ups project: a commit on the default branch, or, when
+   * that branch is protected, a merge request (branch `arch/absences`, updated while it is open). They count at once
+   * after a direct commit; after a merge request, once it is merged.
+   */
+  async saveAbsences(list: Absence[], today: string): Promise<{ mr?: string }> {
+    const pid = this.project.id;
+    const main = this.project.default_branch;
+    const content = absencesYaml(list, today);
+    const exists = async (ref: string) => {
+      try {
+        await this.gl.rawFile(pid, ABSENCES_PATH, ref);
+        return true;
+      } catch (e) {
+        if (e instanceof GitLabError && e.status === 404) return false;
+        throw e;
+      }
+    };
+    const action = async (ref: string) => ({ action: (await exists(ref)) ? ('update' as const) : ('create' as const), file_path: ABSENCES_PATH, content });
+    const message = `Absences imported (Arch, ${list.length} absence${list.length === 1 ? '' : 's'})`;
+    try {
+      await this.gl.commit(pid, { branch: main, commit_message: message, actions: [await action(main)] });
+      this.absences = list;
+      if (this.topics.capacity) this.topics.capacity.absences = list;
+      this.absencesRead = Promise.resolve({ problems: [] });
+      return {};
+    } catch (e) {
+      if (!(e instanceof GitLabError && (e.status === 403 || e.status === 400))) throw e;
+    }
+    const branch = 'arch/absences';
+    const open = (await this.gl.mergeRequests(pid)).find((m) => m.source_branch === branch);
+    await this.gl.commit(pid, { branch, ...(open ? {} : { start_branch: main }), commit_message: message, actions: [await action(open ? branch : main)] });
+    if (open) return { mr: open.web_url };
+    const mr = await this.gl.createMergeRequest(pid, {
+      source_branch: branch,
+      target_branch: main,
+      title: 'Absences of the architecture team',
+      description: `Absences imported in Arch from the HR export (${list.length}). Written by Arch to ${ABSENCES_PATH}; the capacity planner counts them once this is merged.`,
+      remove_source_branch: true,
+    });
+    return { mr: mr.web_url };
   }
 
   private async readGroupPlan(path: string, team: string | null, incs: Increment[], got: Map<Increment, { issues: PlanIssue[]; problems: string[] }>) {

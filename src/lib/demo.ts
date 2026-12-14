@@ -113,7 +113,7 @@ interface FakeEpic {
 }
 
 const BASE = 'https://gitlab.demo.local';
-const STORE_KEY = 'arch.demo-db.v8';
+const STORE_KEY = 'arch.demo-db.v9';
 
 const users: GlUser[] = [
   { id: 1, username: 'marco', name: 'Marco' },
@@ -179,6 +179,22 @@ capacity:
     - { user: priya.nair, days: 60 }
     - { user: daniel.frei, days: 60 }
     - { user: tom.schmid, days: 30 }
+`;
+
+// Absences (v0.24): stored as Arch writes them after an import.
+const DEMO_ABSENCES_YML = `# Absences of the architecture team, imported by Arch from the HR export.
+imported: 2026-11-20
+absences:
+  - user: anna.keller
+    type: Vacation
+    start: 2027-02-15
+    end: 2027-02-19
+  - user: daniel.frei
+    type: Training
+    start: 2027-03-01
+    end: 2027-03-03
+    half: start
+    comment: Kafka summit
 `;
 
 const pom = (o: { boot?: string; java: string; war?: boolean; tomcat?: string }) => `<?xml version="1.0" encoding="UTF-8"?>
@@ -372,6 +388,7 @@ export function seedDb(today = todayIso(), opts: { labels?: boolean } = { labels
   };
   const docs = seedStandards(db, today);
   db.files[`${STD}:main:topics.yml`] = DEMO_TOPICS_YML;
+  db.files['11:main:plans/absences.yml'] = DEMO_ABSENCES_YML;
   for (const p of db.projects) {
     const f = BUILD_FILES[p.path_with_namespace.split('/').pop()!];
     if (f) db.files[`${p.id}:main:${f[0]}`] = f[1];
