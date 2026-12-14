@@ -1222,3 +1222,5 @@ a.req-link-btn { border-radius: 6px; padding: 5px 10px; font-size: 13px; text-de
 .req-assigned > summary .count { font-size: 11px; background: var(--line-2); border-radius: 999px; padding: 0 7px; }
 .req-assigned[open] > summary { margin-bottom: 8px; }
 .req-assigned-acts { display: flex; justify-content: flex-end; }
+.rq-fixed { padding: 7px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--sunken); font-weight: 400; font-size: 14px; color: var(--ink); }
+.rq-requesters { margin: 0; padding-left: 18px; line-height: 1.6; }

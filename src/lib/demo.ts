@@ -113,7 +113,7 @@ interface FakeEpic {
 }
 
 const BASE = 'https://gitlab.demo.local';
-const STORE_KEY = 'arch.demo-db.v10';
+const STORE_KEY = 'arch.demo-db.v11';
 
 const users: GlUser[] = [
   { id: 1, username: 'marco', name: 'Marco' },
@@ -153,18 +153,23 @@ teams:
   - name: Payments
     group: platform/crew-payments
     contacts: { rest: priya.nair, java: priya.nair, react: anna.keller, devops: priya.nair, sre: priya.nair, vulnerabilities: priya.nair, updates: priya.nair }
+    requesters: [priya.nair]
   - name: Onboarding
     group: platform/crew-onboarding
     contacts: { rest: jonas.weber, java: jonas.weber, react: jonas.weber, devops: jonas.weber, vulnerabilities: jonas.weber, updates: jonas.weber }
+    requesters: [jonas.weber]
   - name: Data
     group: platform/crew-data
     contacts: { rest: sofia.ricci, java: sofia.ricci, devops: sofia.ricci, sre: sofia.ricci, ai: sofia.ricci, vulnerabilities: sofia.ricci, updates: sofia.ricci }
+    requesters: [sofia.ricci]
   - name: Cards
     group: platform/crew-cards
     contacts: { rest: anna.keller, java: anna.keller, react: anna.keller, test: elena.meier, vulnerabilities: anna.keller, updates: anna.keller }
+    requesters: [anna.keller, elena.meier]   # who may ask for capacity on the request page
   - name: Lending
     group: platform/crew-lending
     contacts: { rest: tom.schmid, java: tom.schmid, devops: tom.schmid, vulnerabilities: tom.schmid, updates: tom.schmid }
+    requesters: [tom.schmid]
 
 # Capacity planner: the architecture team (SMEs and deputies), days per increment and the reserve for routine work.
 capacity:
@@ -572,8 +577,8 @@ export function seedDb(today = todayIso(), opts: { labels?: boolean } = { labels
   early('Security architecture for the open banking API', 'priya.nair', `Team: Payments\nQuarter: ${quarter(today, 2)}\nDays: 15\nWho: Vulnerabilities\nLink: (your epic or roadmap item, if there is one)`, 2);
   early('LLM vendor evaluation for customer insights', 'sofia.ricci', `Team: Data\nQuarter: ${quarter(today, 1)}\nDays: 10\nWho: @priya.nair`, 4);
   early('Help with the mobile app architecture', 'anna.keller', 'Team: Cards\nQuarter: next year\nDays: a few\nWho: Mobile', 1);
-  // Answered and closed (v0.25): shown to the Data team on the request page.
-  mk({ title: 'Kafka topic naming review', labels: ['capacity-request', 'arch::declined'], author: 'sofia.ricci', ago: 20, closed: true, desc: `<!-- arch:capacity-request -->\nTeam: Data\nQuarter: ${quarter(today, 0)}\nDays: 2\nWho: Architecture\n\n## What you need\n\nA review of our topic names.\n` });
+  // Answered and closed (v0.25): shown to the Cards team on the request page.
+  mk({ title: 'Kafka topic naming review', labels: ['capacity-request', 'arch::declined'], author: 'elena.meier', ago: 20, closed: true, desc: `<!-- arch:capacity-request -->\nTeam: Cards\nQuarter: ${quarter(today, 0)}\nDays: 2\nWho: Architecture\n\n## What you need\n\nA review of our topic names.\n` });
   db.seq = 2000;
   db.issues.forEach((i) => (db.notes[`11:${i.iid}`] = []));
   const note = (title: string, who: string, body: string, daysAgo: number, system = false) => {

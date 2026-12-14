@@ -18,6 +18,7 @@ import { authorizeUrl, codeChallenge, refreshToken, tokenFrom } from '../src/lib
 import { guessTeam, RequestService } from '../src/lib/requestService';
 import { Service } from '../src/lib/service';
 import { demoSettings } from '../src/lib/settings';
+import { parseTopicsYaml, requestersConfigured, requesterProblem, requestTeams, topicsPeople } from '../src/lib/topics';
 
 const today = '2026-12-14';
 const topics = [
@@ -106,6 +107,31 @@ describe('the request form', () => {
   });
 });
 
+describe('who may ask (topics.yml requesters, v0.25.1)', () => {
+  const yml = (teams: string) => `topics:\n  - { id: java, name: Java, sme: lukas.brunner }\nteams:\n${teams}\ncapacity:\n  people:\n    - { user: lukas.brunner, days: 60 }\n`;
+  it('reads requesters as a list or a line, and reports an empty list', () => {
+    const cfg = parseTopicsYaml(yml('  - { name: Cards, requesters: [anna.keller, "@elena.meier"] }\n  - { name: Data, requesters: sofia.ricci tom.schmid }\n  - { name: Lending, requesters: [] }'));
+    expect(cfg.teams.map((t) => t.requesters)).toEqual([['anna.keller', 'elena.meier'], ['sofia.ricci', 'tom.schmid'], undefined]);
+    expect(cfg.problems).toEqual(['Team Lending: "requesters" lists nobody']);
+    expect(topicsPeople(cfg)).toContain('elena.meier');
+  });
+  it("gives each person their teams; the architecture team may ask for any, and so may anyone when no team lists requesters", () => {
+    const cfg = parseTopicsYaml(yml('  - { name: Cards, requesters: [anna.keller, elena.meier] }\n  - { name: Data, requesters: [elena.meier] }\n  - { name: Lending }'));
+    expect(requestersConfigured(cfg)).toBe(true);
+    expect(requestTeams(cfg, 'Elena.Meier')).toEqual(['Cards', 'Data']);
+    expect(requestTeams(cfg, 'anna.keller')).toEqual(['Cards']);
+    expect(requestTeams(cfg, 'someone')).toEqual([]);
+    expect(requestTeams(cfg, 'lukas.brunner')).toEqual(['Cards', 'Data', 'Lending']);
+    expect(requesterProblem(cfg, 'anna.keller', 'cards')).toBeUndefined();
+    expect(requesterProblem(cfg, 'anna.keller', 'Data')).toBe("@anna.keller isn't one of Data's requesters");
+    expect(requesterProblem(cfg, 'anna.keller', 'Mobile')).toBe('"Mobile" isn\'t a team in topics.yml');
+    const open = parseTopicsYaml(yml('  - { name: Cards }'));
+    expect(requestersConfigured(open)).toBe(false);
+    expect(requestTeams(open, 'someone')).toEqual(['Cards']);
+    expect(requesterProblem(open, 'someone', 'Mobile')).toBeUndefined();
+  });
+});
+
 describe('the request page against GitLab', () => {
   const target = { baseUrl: 'https://gitlab.demo.local', followupsProject: 'architecture/follow-ups', standardsProject: 'architecture/standards', topicsFile: 'topics.yml' };
 
@@ -117,7 +143,11 @@ describe('the request page against GitLab', () => {
     expect(rq.me.username).toBe('sofia.ricci');
     expect(guessTeam(rq.topics, rq.me.username)).toBe('Data');
     const before = await rq.list(today);
-    expect(before.find((r) => r.title === 'Kafka topic naming review')?.reply).toEqual(expect.objectContaining({ answer: 'declined', closed: true, byName: 'Marco' }));
+    expect(before.find((r) => r.title === 'LLM vendor evaluation for customer insights')?.reply).toEqual({ closed: false });
+    const fake2 = createFakeGitLab(db, false, { as: 'elena.meier' });
+    const rq2 = new RequestService(new GitLab(target.baseUrl, 't', fake2.fetch), target);
+    await rq2.init();
+    expect((await rq2.list(today)).find((r) => r.title === 'Kafka topic naming review')?.reply).toEqual(expect.objectContaining({ answer: 'declined', closed: true, byName: 'Marco' }));
 
     const issue = await rq.send({ ...input, domains: ['AI'] });
     expect(issue.labels).toEqual(['capacity-request']);

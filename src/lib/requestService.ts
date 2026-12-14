@@ -46,9 +46,9 @@ interface GqlRequest {
   notes: { nodes: { body: string; system: boolean; createdAt: string; author: { username: string; name: string } }[] };
 }
 
-/** The team a person most likely asks for: the one that names them as a contact in topics.yml. */
+/** The team a person most likely asks for: the one that names them as a requester, else as a contact, in topics.yml. */
 export function guessTeam(topics: Pick<TopicsConfig, 'teams'>, username: string): string {
-  return topics.teams.find((t) => Object.values(t.contacts).includes(username))?.name ?? '';
+  return (topics.teams.find((t) => t.requesters?.includes(username)) ?? topics.teams.find((t) => Object.values(t.contacts).includes(username)))?.name ?? '';
 }
 
 export class RequestService {

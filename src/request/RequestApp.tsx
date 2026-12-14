@@ -23,6 +23,7 @@ import { archCompletions } from '../editor/completions';
 import { mdRender } from '../editor/markdown';
 import { setUploadHost } from '../editor/uploads';
 import { ArchMark } from '../components/ArchMark';
+import { requestersConfigured, requestTeams } from '../lib/topics';
 import { DRAFT_KEY, loadSession, loadTeam, pageAddress, pageConfig, saveSession, saveTeam, type PageConfig, type Session } from './config';
 
 type Route = 'new' | 'mine';
@@ -146,7 +147,7 @@ function SignIn({ cfg, error, onSession }: { cfg: PageConfig; error: string; onS
           Sign in
         </button>
       </details>
-      <button type="button" className="ghost" id="rq-demo" onClick={() => onSession({ kind: 'demo', as: 'sofia.ricci' })}>
+      <button type="button" className="ghost" id="rq-demo" onClick={() => onSession({ kind: 'demo', as: 'elena.meier' })}>
         Try it with demo data
       </button>
     </div>
@@ -311,16 +312,49 @@ function loadDraft(): Partial<Draft> {
   }
 }
 
-function RequestForm({ svc, today, onSent }: { svc: RequestService; today: string; onSent: (i: GlIssue) => void }) {
+/** Someone topics.yml doesn't name as a requester of any team: who to ask instead. */
+function NotARequester({ svc }: { svc: RequestService }) {
+  return (
+    <div className="rq-signin" id="rq-not-requester">
+      <h3>Ask your team's requesters</h3>
+      <p className="muted">
+        Each team has a few people who ask the architecture team for capacity, and you're not one of them. Ask one of these, or the architecture
+        team if your team should list you:
+      </p>
+      <ul className="rq-requesters">
+        {svc.topics.teams
+          .filter((t) => t.requesters?.length)
+          .map((t) => (
+            <li key={t.name}>
+              <b>{t.name}:</b> {t.requesters!.map((u) => '@' + u).join(', ')}
+            </li>
+          ))}
+      </ul>
+    </div>
+  );
+}
+
+function RequestForm(p: { svc: RequestService; today: string; onSent: (i: GlIssue) => void }) {
+  const { svc } = p;
+  // Who may ask for which team comes from topics.yml (requesters, v0.25.1); the architecture team may ask for any.
+  const allowed = useMemo(() => requestTeams(svc.topics, svc.me.username), [svc]);
+  if (requestersConfigured(svc.topics) && !allowed.length) return <NotARequester svc={svc} />;
+  return <RequestFormFor {...p} allowed={allowed} />;
+}
+
+function RequestFormFor({ svc, today, onSent, allowed }: { svc: RequestService; today: string; onSent: (i: GlIssue) => void; allowed: string[] }) {
   const quarters = requestQuarters(today);
-  const teams = svc.topics.teams.map((t) => t.name);
+  const teams = allowed;
+  const fixedTeam = teams.length === 1 ? teams[0] : '';
   const domains = svc.topics.topics;
   const [d, setD] = useState<Draft>(() => {
     // The kept draft fills in what was typed; an empty field in it doesn't hide the defaults.
     const saved = Object.fromEntries(Object.entries(loadDraft()).filter(([, v]) => (Array.isArray(v) ? v.length : v))) as Partial<Draft>;
+    if (teams.length && saved.team && !teams.includes(saved.team)) delete saved.team;
+    const ok = (t: string) => (!teams.length || teams.includes(t) ? t : '');
     return {
       title: '',
-      team: loadTeam() || guessTeam(svc.topics, svc.me.username),
+      team: fixedTeam || ok(loadTeam()) || ok(guessTeam(svc.topics, svc.me.username)),
       increment: quarters[1],
       days: '',
       domains: [],
@@ -346,7 +380,7 @@ function RequestForm({ svc, today, onSent }: { svc: RequestService; today: strin
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setD((x) => ({ ...x, [k]: v }));
   const input: RequestInput = {
     title: d.title,
-    team: d.team,
+    team: fixedTeam || d.team,
     increment: d.increment,
     days: Number(d.days.replace(',', '.')),
     domains: d.domains,
@@ -402,7 +436,11 @@ function RequestForm({ svc, today, onSent }: { svc: RequestService; today: strin
         <div className="field-row">
           <label className="grow">
             Team
-            {teams.length ? (
+            {fixedTeam ? (
+              <div className="rq-fixed" id="rq-team" title="From topics.yml: you ask for this team">
+                {fixedTeam}
+              </div>
+            ) : teams.length ? (
               <select id="rq-team" value={d.team} onChange={(e) => set('team', e.target.value)}>
                 <option value="">Pick your team</option>
                 {teams.map((t) => (

@@ -35,6 +35,8 @@ export interface Team {
   group?: string;
   /** Topic id → GitLab username of the team's contact for that topic */
   contacts: Record<string, string>;
+  /** Who may ask the architecture team for capacity for this team on the request page (v0.25.1); absent = anyone */
+  requesters?: string[];
 }
 
 export interface TopicsConfig {
@@ -74,6 +76,7 @@ teams:
     contacts:
       java: priya.nair
       vulnerabilities: priya.nair
+    requesters: [priya.nair, jonas.weber]   # who may ask for capacity on the request page (optional)
 
 # Optional: the capacity planner (Planning in the sidebar). Who is tracked, their days per increment and the
 # share kept back for routine work. Work is read from epics labelled Increment::YYQn in each team's group.
@@ -144,19 +147,47 @@ export function parseTopicsYaml(text: string): TopicsConfig {
       if (!topics.some((x) => x.id === k)) problems.push(`Team ${name}: contact for unknown topic "${k}"`);
       else if (user(v)) contacts[k] = user(v);
     }
-    teams.push({ name, group: normalizeGroupPath(str(t.group)) || undefined, contacts });
+    const req = (Array.isArray(t.requesters) ? t.requesters : str(t.requesters) ? str(t.requesters).split(/[\s,]+/) : []).map(user).filter(Boolean);
+    if (t.requesters !== undefined && !req.length) problems.push(`Team ${name}: "requesters" lists nobody`);
+    teams.push({ name, group: normalizeGroupPath(str(t.group)) || undefined, contacts, ...(req.length ? { requesters: [...new Set(req)] } : {}) });
   }
   if (!topics.length) problems.push('topics.yml lists no topics');
   const capacity = parseCapacity(root.capacity, problems);
   return { topics, teams, problems, ...(capacity ? { capacity } : {}) };
 }
 
-/** Everyone topics.yml names (SMEs, deputies, team contacts), each once, in order of appearance. */
+// ---------- who may ask for capacity (v0.25.1) ----------
+
+/** Whether topics.yml says who may ask for capacity (any team has `requesters`); without it anyone may, for any team. */
+export function requestersConfigured(cfg: Pick<TopicsConfig, 'teams'>): boolean {
+  return cfg.teams.some((t) => t.requesters?.length);
+}
+
+/**
+ * The teams a person may ask for: every team for the architecture team (the capacity block's people) or when no team
+ * names requesters; otherwise the teams that list them.
+ */
+export function requestTeams(cfg: Pick<TopicsConfig, 'teams' | 'capacity'>, username: string): string[] {
+  const u = username.toLowerCase();
+  if (!requestersConfigured(cfg) || cfg.capacity?.people.some((p) => p.username.toLowerCase() === u)) return cfg.teams.map((t) => t.name);
+  return cfg.teams.filter((t) => t.requesters?.some((r) => r.toLowerCase() === u)).map((t) => t.name);
+}
+
+/** Why a request's author may not ask for its team, for the person answering; undefined when they may. */
+export function requesterProblem(cfg: Pick<TopicsConfig, 'teams' | 'capacity'>, author: string, team: string | undefined): string | undefined {
+  if (!team || !requestersConfigured(cfg)) return undefined;
+  const t = cfg.teams.find((x) => x.name.toLowerCase() === team.toLowerCase());
+  if (!t) return `"${team}" isn't a team in topics.yml`;
+  if (requestTeams(cfg, author).some((n) => n.toLowerCase() === team.toLowerCase())) return undefined;
+  return `@${author} isn't one of ${t.name}'s requesters`;
+}
+
+/** Everyone topics.yml names (SMEs, deputies, team contacts, requesters), each once, in order of appearance. */
 export function topicsPeople(cfg: Pick<TopicsConfig, 'topics' | 'teams'> & { capacity?: CapacityConfig }): string[] {
   const out = new Set<string>();
   for (const p of cfg.capacity?.people ?? []) out.add(p.username);
   for (const t of cfg.topics) for (const u of [t.sme, t.deputy]) if (u) out.add(u);
-  for (const t of cfg.teams) for (const u of Object.values(t.contacts)) if (u) out.add(u);
+  for (const t of cfg.teams) for (const u of [...Object.values(t.contacts), ...(t.requesters ?? [])]) if (u) out.add(u);
   return [...out];
 }
 
