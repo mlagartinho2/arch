@@ -1227,6 +1227,3 @@ a.req-link-btn { border-radius: 6px; padding: 5px 10px; font-size: 13px; text-de
 .rq-short { flex: none; }
 .rq-short input.rq-days { width: calc(3ch + 22px); }
 .rq-short input.rq-date { width: calc(10ch + 52px); }
-.rq-person { display: inline-flex; align-items: center; gap: 4px; padding-right: 4px; }
-.rq-person button { border: 0; padding: 0 5px; color: inherit; background: none; font-size: 14px; line-height: 1; }
-#rq-users-add { font-size: 13px; padding: 4px 8px; border-radius: 999px; }

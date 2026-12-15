@@ -77,7 +77,7 @@ describe('the request form', () => {
       'what you need',
       'your team',
       'roughly how many days',
-      'an expertise or someone specific',
+      'at least one expertise',
       'a date like 2027-02-15 for "needed by"',
     ]);
     expect(requestQuarters(today)).toEqual(['26Q4', '27Q1', '27Q2', '27Q3', '27Q4']);
