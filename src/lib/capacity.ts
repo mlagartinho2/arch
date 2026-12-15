@@ -828,8 +828,8 @@ export interface RequestInput {
   days: number;
   /** Domain names (as topics.yml spells them) */
   domains: string[];
-  /** Usernames, without @ */
-  users: string[];
+  /** Usernames, without @. The page no longer asks for people (v0.25.3: expertise only); kept for callers that still name someone. */
+  users?: string[];
   link?: string;
   neededBy?: string;
   priority?: RequestPriority;
@@ -843,7 +843,7 @@ export function requestInputProblems(r: RequestInput): string[] {
   if (!r.team.trim()) out.push('your team');
   if (!isIncrement(r.increment)) out.push('the quarter');
   if (!(r.days > 0)) out.push('roughly how many days');
-  if (!r.domains.length && !r.users.length) out.push('an expertise or someone specific');
+  if (!r.domains.length) out.push('at least one expertise');
   if (r.neededBy && !/^\d{4}-\d{2}-\d{2}$/.test(r.neededBy)) out.push('a date like 2027-02-15 for "needed by"');
   return out;
 }
@@ -852,7 +852,7 @@ const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim();
 
 /** The issue description the request page writes: the marker, the lines Arch reads (`parseEarlyForm`), then the details. */
 export function requestDescription(r: RequestInput): string {
-  const who = [...r.domains.map(oneLine), ...r.users.map((u) => '@' + u.replace(/^@/, ''))].join(', ');
+  const who = [...r.domains.map(oneLine), ...(r.users ?? []).map((u) => '@' + u.replace(/^@/, ''))].join(', ');
   // A list with bold names, so GitLab shows one field per line (plain lines would run together into one paragraph).
   const field = (name: string, value: string | number) => `- **${name}:** ${value}`;
   const lines = [

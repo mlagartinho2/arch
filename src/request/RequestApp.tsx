@@ -298,7 +298,6 @@ interface Draft {
   increment: string;
   days: string;
   domains: string[];
-  users: string;
   link: string;
   neededBy: string;
   priority: RequestPriority | '';
@@ -359,7 +358,6 @@ function RequestFormFor({ svc, today, onSent, allowed }: { svc: RequestService; 
       increment: quarters[1],
       days: '',
       domains: [],
-      users: '',
       link: '',
       neededBy: '',
       priority: '',
@@ -385,10 +383,6 @@ function RequestFormFor({ svc, today, onSent, allowed }: { svc: RequestService; 
     increment: d.increment,
     days: Number(d.days.replace(',', '.')),
     domains: d.domains,
-    users: d.users
-      .split(/[\s,;]+/)
-      .map((u) => u.replace(/^@/, '').trim())
-      .filter(Boolean),
     link: d.link,
     neededBy: d.neededBy || undefined,
     priority: d.priority || undefined,
@@ -419,8 +413,6 @@ function RequestFormFor({ svc, today, onSent, allowed }: { svc: RequestService; 
     if (v && v.state.doc.toString() !== d.details) editor.current?.setText(d.details);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rich]);
-  const chosen = input.users;
-  const addable = svc.people.filter((p) => !chosen.some((u) => u.toLowerCase() === p.username.toLowerCase()));
   const send = async () => {
     if (missing.length || busy) return;
     setBusy(true);
@@ -511,7 +503,7 @@ function RequestFormFor({ svc, today, onSent, allowed }: { svc: RequestService; 
           </div>
         </div>
         <div className="rq-field">
-          <span className="rq-label">Which expertise</span>
+          <span className="rq-label">Which expertise <span className="rq-opt">one or more</span></span>
           {domains.length ? (
             <div className="rq-chips" id="rq-domains" role="group" aria-label="Expertise">
               {domains.map((t) => {
@@ -534,35 +526,6 @@ function RequestFormFor({ svc, today, onSent, allowed }: { svc: RequestService; 
             <input id="rq-domains" value={d.domains.join(', ')} onChange={(e) => set('domains', e.target.value.split(/\s*,\s*/).filter(Boolean))} placeholder="e.g. Java, Security" />
           )}
           <span className="rq-hint">Their expert is asked first.</span>
-        </div>
-        <div className="rq-field">
-          <span className="rq-label">
-            Someone specific <span className="rq-opt">optional</span>
-          </span>
-          {svc.people.length ? (
-            <div className="rq-chips" id="rq-users">
-              {chosen.map((u) => (
-                <span key={u} className="rq-chip on rq-person" data-user={u}>
-                  {svc.nameOf(u)}
-                  <button type="button" aria-label={`Remove ${svc.nameOf(u)}`} onClick={() => set('users', chosen.filter((x) => x !== u).join(' '))}>
-                    ×
-                  </button>
-                </span>
-              ))}
-              {addable.length > 0 && (
-                <select id="rq-users-add" value="" aria-label="Add someone" onChange={(e) => e.target.value && set('users', [...chosen, e.target.value].join(' '))}>
-                  <option value="">{chosen.length ? 'Add someone else…' : 'Pick someone from the architecture team…'}</option>
-                  {addable.map((p) => (
-                    <option key={p.username} value={p.username}>
-                      {p.name}
-                    </option>
-                  ))}
-                </select>
-              )}
-            </div>
-          ) : (
-            <input id="rq-users" value={d.users} onChange={(e) => set('users', e.target.value)} placeholder="@username" />
-          )}
         </div>
         <div className="rq-field">
           <span className="rq-label">Details</span>
