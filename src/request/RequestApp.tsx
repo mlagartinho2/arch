@@ -442,8 +442,8 @@ function RequestFormFor({ svc, today, onSent, allowed }: { svc: RequestService; 
           What do you need?
           <input id="rq-title" value={d.title} onChange={(e) => set('title', e.target.value)} placeholder="e.g. Architecture review of the LLM vendors for customer insights" />
         </label>
-        <div className="field-row">
-          <label className="grow">
+        <div className="rq-grid">
+          <label>
             Team
             {fixedTeam ? (
               <div className="rq-fixed" id="rq-team" title="From topics.yml: you ask for this team">
@@ -460,36 +460,34 @@ function RequestFormFor({ svc, today, onSent, allowed }: { svc: RequestService; 
               <input id="rq-team" value={d.team} onChange={(e) => set('team', e.target.value)} />
             )}
           </label>
-          <label className="grow">
+          <label>
             <span>
               Your epic or issue <span className="rq-opt">optional</span>
             </span>
             <input id="rq-link" value={d.link} onChange={(e) => set('link', e.target.value)} placeholder="A link, or platform/crew-data&14" />
           </label>
-        </div>
-        <div className="rq-field">
-          <span className="rq-label">When</span>
-          <div className="rq-chips" id="rq-quarter" role="group" aria-label="Quarter">
-            {quarters.map((q) => (
-              <button key={q} type="button" className={`rq-chip ${d.increment === q ? 'on' : ''}`} aria-pressed={d.increment === q} data-inc={q} onClick={() => set('increment', q)}>
-                {q}
-              </button>
-            ))}
-          </div>
-        </div>
-        <div className="field-row">
-          <label className="rq-short">
+          <label>
             Roughly how many days
             <input id="rq-days" className="rq-days" inputMode="decimal" maxLength={5} value={d.days} onChange={(e) => set('days', e.target.value)} placeholder="10" />
             <span className="rq-hint">Person-days; a guess is fine</span>
           </label>
-          <label className="rq-short">
+          <label>
             <span>
               Needed by <span className="rq-opt">optional</span>
             </span>
             <input id="rq-needed" className="rq-date" type="date" value={d.neededBy} onChange={(e) => set('neededBy', e.target.value)} />
           </label>
-          <div className="rq-field grow">
+          <div className="rq-field rq-full">
+            <span className="rq-label">When</span>
+            <div className="rq-chips" id="rq-quarter" role="group" aria-label="Quarter">
+              {quarters.map((q) => (
+                <button key={q} type="button" className={`rq-chip ${d.increment === q ? 'on' : ''}`} aria-pressed={d.increment === q} data-inc={q} onClick={() => set('increment', q)}>
+                  {q}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="rq-field rq-full">
             <span className="rq-label">
               Priority <span className="rq-opt">optional</span>
             </span>
@@ -501,31 +499,31 @@ function RequestFormFor({ svc, today, onSent, allowed }: { svc: RequestService; 
               ))}
             </div>
           </div>
-        </div>
-        <div className="rq-field">
-          <span className="rq-label">Which expertise <span className="rq-opt">one or more</span></span>
-          {domains.length ? (
-            <div className="rq-chips" id="rq-domains" role="group" aria-label="Expertise">
-              {domains.map((t) => {
-                const on = d.domains.includes(t.name);
-                return (
-                  <button
-                    key={t.id}
-                    type="button"
-                    className={`rq-chip ${on ? 'on' : ''}`}
-                    aria-pressed={on}
-                    data-domain={t.id}
-                    onClick={() => set('domains', on ? d.domains.filter((x) => x !== t.name) : [...d.domains, t.name])}
-                  >
-                    {t.name}
-                  </button>
-                );
-              })}
-            </div>
-          ) : (
-            <input id="rq-domains" value={d.domains.join(', ')} onChange={(e) => set('domains', e.target.value.split(/\s*,\s*/).filter(Boolean))} placeholder="e.g. Java, Security" />
-          )}
-          <span className="rq-hint">Their expert is asked first.</span>
+          <div className="rq-field rq-full">
+            <span className="rq-label">Which expertise <span className="rq-opt">one or more</span></span>
+            {domains.length ? (
+              <div className="rq-chips" id="rq-domains" role="group" aria-label="Expertise">
+                {domains.map((t) => {
+                  const on = d.domains.includes(t.name);
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      className={`rq-chip ${on ? 'on' : ''}`}
+                      aria-pressed={on}
+                      data-domain={t.id}
+                      onClick={() => set('domains', on ? d.domains.filter((x) => x !== t.name) : [...d.domains, t.name])}
+                    >
+                      {t.name}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <input id="rq-domains" value={d.domains.join(', ')} onChange={(e) => set('domains', e.target.value.split(/\s*,\s*/).filter(Boolean))} placeholder="e.g. Java, Security" />
+            )}
+            <span className="rq-hint">Their expert is asked first.</span>
+          </div>
         </div>
         <div className="rq-field">
           <span className="rq-label">Details</span>

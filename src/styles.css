@@ -1224,6 +1224,9 @@ a.req-link-btn { border-radius: 6px; padding: 5px 10px; font-size: 13px; text-de
 .req-assigned-acts { display: flex; justify-content: flex-end; }
 .rq-fixed { padding: 7px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--sunken); font-weight: 400; font-size: 14px; color: var(--ink); }
 .rq-requesters { margin: 0; padding-left: 18px; line-height: 1.6; }
-.rq-short { flex: none; }
-.rq-short input.rq-days { width: calc(3ch + 22px); }
-.rq-short input.rq-date { width: calc(10ch + 52px); }
+.rq-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px 24px; align-items: start; }
+.rq-grid > * { min-width: 0; }
+.rq-full { grid-column: 1 / -1; }
+.rq-grid input.rq-days { width: calc(3ch + 22px); }
+.rq-grid input.rq-date { width: calc(10ch + 52px); }
+@media (max-width: 720px) { .rq-grid { grid-template-columns: 1fr; } }
