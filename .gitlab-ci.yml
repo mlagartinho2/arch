@@ -37,7 +37,7 @@ unit:
 e2e:
   stage: test
   # Comes with Chromium installed. Keep the tag equal to the @playwright/test version in package.json.
-  image: mcr.microsoft.com/playwright:v1.65.1-noble
+  image: mcr.microsoft.com/playwright:v1.64.1-noble
   script:
     - npm run test:e2e
   artifacts:
