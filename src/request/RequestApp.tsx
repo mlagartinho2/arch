@@ -522,7 +522,6 @@ function RequestFormFor({ svc, today, onSent, allowed }: { svc: RequestService; 
             ) : (
               <input id="rq-domains" value={d.domains.join(', ')} onChange={(e) => set('domains', e.target.value.split(/\s*,\s*/).filter(Boolean))} placeholder="e.g. Java, Security" />
             )}
-            <span className="rq-hint">Their expert is asked first.</span>
           </div>
         </div>
         <div className="rq-field">

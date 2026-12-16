@@ -1202,6 +1202,7 @@ Possible later Mermaid steps: completions in Mermaid code (node names, arrow typ
 
 | Version | Date | Changes |
 |---|---|---|
+| v0.25.5 | 2026-12-16 | Request page: the hint under *Which expertise* ("Their expert is asked first.") is gone (Marco's ask). |
 | v0.25.4 | 2026-12-15 | **Request form in two columns at most** (Marco's ask, from a mockup he approved): team and epic, days and needed by side by side; quarter, priority and expertise each on their own line (`.rq-grid`, one column on narrow screens) (§8.13). |
 | v0.25.3 | 2026-12-15 | **Requests are for expertise only** (Marco's ask): the request page drops *Someone specific*; one or more expertise is required (`requestInputProblems`: "at least one expertise"), and Accept books the experts of the chosen domains. `RequestInput.users` is optional; earlier requests naming people still read the same (§8.13). |
 | v0.25.2 | 2026-12-15 | Playwright pinned to 1.64.1 (and the CI `e2e` image `mcr.microsoft.com/playwright:v1.64.1-noble`), the version available on Marco's company GitLab. No behaviour change. Browser tests (64). |
